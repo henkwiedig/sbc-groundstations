@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * RunCam WiFiLink -- CPU DVFS enablement (opt-in, selected from the boot menu).
+ *
+ * The stock Radxa Zero 3W device tree declares the CPU supply as an external
+ * regulator on i2c0 at 0x40 (rockchip,rk8600 upstream, silergy,syr827 in the
+ * Radxa BSP). The RunCam WiFiLink does not populate that chip -- nothing
+ * answers at 0x40 on i2c0 -- so fan53555 fails with "Failed to get chip ID!",
+ * vdd_cpu is never registered, rockchip-cpufreq bails out with "Failed to
+ * initialize dvfs info cpu0", and no cpufreq policy is created at all. The CPU
+ * is then left at the 816 MHz boot clock for the life of the system.
+ *
+ * (Confirmed to be a hardware difference and not a build problem: an unrelated
+ * RubyFPV image on kernel 5.10 shows the identical empty 0x40, missing vdd_cpu
+ * and 816 MHz armclk on the same board.)
+ *
+ * This variant replaces the absent i2c regulator with a regulator-fixed node so
+ * the OPP core has a supply to reference.
+ *
+ * IMPORTANT: regulator-fixed does NOT change the rail. It only declares what
+ * the rail already is. The OPP core then calls regulator_is_supported_voltage()
+ * for each OPP and marks every one needing more than the declared voltage as
+ * unavailable -- so this single value is what caps the frequency, and the OPP
+ * table itself needs no editing.
+ *
+ * The BSP applies per-chip leakage/PVTM binning on top of the DT voltages, so
+ * the effective requirements are lower than opp-table-0 states. Measured on a
+ * WiFiLink: 1104 MHz -> 900 mV, 1416 MHz -> 925 mV, 1608 MHz -> 1000 mV.
+ *
+ * 900000 uV therefore enables 408/600/816/1104 MHz. Higher steps are
+ * deliberately left out: at 1608 MHz the SoC saturates its 85 C trip and the
+ * thermal governor throttles back to 408 MHz, which is worse than stock.
+ *
+ * WARNING: the real rail voltage on this board has never been measured. If it
+ * sits below 900 mV then 1104 MHz runs undervolted. That cannot damage the
+ * silicon -- this change is physically incapable of raising the voltage -- but
+ * it surfaces as hangs or silent miscomputation under sustained load or heat
+ * rather than as a clean error. That is why this is a boot-menu option and not
+ * the default.
+ */
+
+#include "rk3566-radxa-zero-3w-aic8800ds2.dts"
+
+/ {
+	/* Distinct model string so the running system can be checked with
+	 * `cat /proc/device-tree/model`. Nothing matches on it; driver binding
+	 * uses `compatible`, which is inherited unchanged. */
+	model = "RunCam WiFiLink (CPU DVFS enabled)";
+
+	vdd_cpu_fixed: vdd-cpu-fixed {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd_cpu";
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+/* Nothing is populated at i2c0 0x40 on this board. Keep the node for reference
+ * but stop fan53555 from probing it. */
+&vdd_cpu {
+	status = "disabled";
+};
+
+&cpu0 {
+	cpu-supply = <&vdd_cpu_fixed>;
+};
