@@ -9,11 +9,13 @@ but the display is the VR04's and lives in `board/betafpv/p1-gnd/` (see the
 VR04's README for the flash layout, slots, SD-card update, USB upgrade and
 recovery; the host scripts there work for both units).
 
-**State: built, never run on a VRX.** The display path is written from
-stock's code and register values (below), and the VRX's userspace and the
-bridge driver's no-chip path can be tried on a VR04 (RAM boot). The first
-VRX to run it decides the rest; the image is made so that a VRX without
-picture is still reachable and goes back to stock from the SD card.
+**State: runs on a tester's VRX (image 227240f, 2026-11-28).** There the
+bridge answers on i2c0 at 0x41 (its chip ID reads 0x00 0x00, which the
+driver takes, as stock does), the DSI side runs stock's 1080p60 timing, and
+the buttons needed GPIO 97 driven high (below). The display path was written
+from stock's code and register values (below) before any VRX ran it; the
+image is made so that a VRX without picture is still reachable and goes back
+to stock from the SD card.
 
 ## This directory
 
@@ -21,8 +23,13 @@ picture is still reachable and goes back to stock from the SD card.
   display modules, for p1-gnd's post-build/post-image
 - `dts/artosyn/proxima-9311-vrx.dts`: ml-kernel's goggle DT minus panel,
   backlight and the GPIO 107 strap hog, plus the bridge on i2c0 (0x41,
-  reset GPIO 107 active low, HPD GPIO 67) and `artosyn,timing-from-mode` on
-  the VO and DSI nodes
+  reset GPIO 107 active low, HPD GPIO 67), `artosyn,timing-from-mode` on
+  the VO and DSI nodes, and a hog driving GPIO 97 high: it powers the button
+  ladder on ADC channel 0 (stock's `adc.sh` drives it high at boot). Left
+  low, channel 0 sits at ~520 mV whatever is pressed, which PixelPilot reads
+  as "record" held; driven high it rests at ~40 mV, and on the tester's unit
+  each button lands in its band of the VR04's table
+  (`../p1-gnd/overlay/etc/pixelpilot.yaml`, shared)
 - kernel patches, on ml-kernel's display drivers: first the ones the VR04
   carries too (`../p1-gnd/linux-patches/`),
   - 0001 artosyn_vo: timing words from the (adjusted) mode with the DT
@@ -184,8 +191,9 @@ An OpenIPC image carries its unit's device tree: sysupgrade (SD card or
 
 ## Open
 
-- I2C bus 0 for the bridge (stock 2.1.4; 2.0.8 said bus 3) and its
-  autonomous mode are read from stock's code, not seen.
+- The bridge's autonomous mode (no I2C; stock 2.0.8 opened a disabled bus)
+  is read from stock's code, not seen. On the tester's VRX it answers on
+  i2c0, as stock 2.1.4 has it.
 - GPIO 107 (reset, active low) and 67 (HPD) likewise.
 - Whether the bridge locks to this DSI timing and keeps the picture under
   the vsync lock's +-1000 ppm pixel clock trims (`--vsync-lock` is on, as on
@@ -198,5 +206,6 @@ An OpenIPC image carries its unit's device tree: sysupgrade (SD card or
   falls back to 1080p60 for a mode the list lacks, and `pclk_hz` trims
   +-500 ppm at 720p (60.0303 / 59.9699 Hz).
 - The EDID read (RH2:/RH3:) is from stock's code, not seen.
-- Which buttons the VRX has (the ladder is the goggles', stock's DT is the
-  same; 2.1.x adds a "res" key at 1.7 V).
+- Whether the VRX has the "res" key stock 2.1.x's DT adds at 1.7 V (stock:
+  `ar_lowdelay_rx -res_change`, the HDMI resolution); PixelPilot's table has
+  no such key.
