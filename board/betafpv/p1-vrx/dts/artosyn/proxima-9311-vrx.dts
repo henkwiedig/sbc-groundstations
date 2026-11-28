@@ -15,6 +15,10 @@
  * GPIO 107 is the goggles' panel scan strap (a hog driving it low), GPIO 42 the other
  * strap: stock's VRX init drives 42 low too, so that hog stays. GPIO 100 is the SD card's
  * I/O rail on both (stock: mmc1's vqmmc), on the goggles shared with the panel.
+ * GPIO 97 powers the button ladder on ADC channel 0: stock's VRX init (2.0.8) drives it
+ * high. Left low, channel 0 sits at ~520 mV whatever is pressed, which adc-keys and
+ * PixelPilot's vrx_adc read as "record" held; driven high, it rests at ~40 mV and every
+ * button lands in its band.
  */
 #include "proxima-9311.dts"
 
@@ -29,6 +33,15 @@
 
 &panel_power_hog {
 	line-name = "sd-vqmmc";
+};
+
+&gpio {
+	button_power_hog: button-power-hog {
+		gpio-hog;
+		gpios = <97 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "button-power";
+	};
 };
 
 &vo {
