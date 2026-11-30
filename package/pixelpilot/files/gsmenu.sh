@@ -202,6 +202,15 @@ waybeam_strip_balance() {
     [ "$(waybeam_backend)" = "ar9311" ] && get_waybeam_value video0.stripBalance
 }
 
+# video0.refreshStyle (waybeam 0.102+, AR9311 only): how the resilience
+# preset's intra refresh renews the picture. classic = the firmware's band of
+# intra rows; rows / scattered = the wave5 refresh map (builder kernel patch
+# 0013), coded finer and clean after one pass; scattered is for tests. Restarts
+# waybeam when set; a developer row. Other air units and older waybeam: n/a.
+waybeam_refresh_style() {
+    [ "$(waybeam_backend)" = "ar9311" ] && get_waybeam_value video0.refreshStyle
+}
+
 # Live image tuning through waybeam's IQ API (/api/v1/iq, /api/v1/iq/set --
 # CV610 "_schema" shape: data.<group>.fields.<dotted field>). Live only:
 # nothing here is persisted, the ISP falls back to the sensor tuning file
@@ -948,6 +957,16 @@ case "$@" in
             emit_values "n/a"
         fi
         ;;
+    "get air waybeam video_refresh_style")
+        v=$(waybeam_refresh_style)
+        if [ -n "$v" ]; then
+            echo "$v"
+            emit_values "classic\nrows\nscattered"
+        else
+            echo "n/a"
+            emit_values "n/a"
+        fi
+        ;;
     "get air waybeam audio_enabled")
         [ "$(get_waybeam_value audio.enabled)" = "true" ] && echo 1 || echo 0
         ;;
@@ -995,6 +1014,9 @@ case "$@" in
         ;;
     "set air waybeam video_strip_balance"*)
         [ "$5" != "n/a" ] && set_waybeam_value video0.stripBalance "$5"
+        ;;
+    "set air waybeam video_refresh_style"*)
+        [ "$5" != "n/a" ] && set_waybeam_value video0.refreshStyle "$5"
         ;;
     "set air waybeam audio_enabled"*)
         [ "$5" = "on" ] && set_waybeam_value audio.enabled true || set_waybeam_value audio.enabled false
