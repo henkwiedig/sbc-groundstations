@@ -961,7 +961,7 @@ case "$@" in
         v=$(waybeam_refresh_style)
         if [ -n "$v" ]; then
             echo "$v"
-            emit_values "classic\nrows\nscattered"
+            emit_values "auto\nclassic\nrows\nscattered"
         else
             echo "n/a"
             emit_values "n/a"
