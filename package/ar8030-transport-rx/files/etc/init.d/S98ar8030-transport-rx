@@ -61,14 +61,25 @@ BB_CFG=${BB_CFG:-ar8030/bb_config_gnd_pro.json}
 # uplink does: its logins never decode at the air again and only a chip
 # reset brings the link back. A 20 MHz uplink set by an older image
 # (ar8030.tuning) is ignored; p1-ota/ascent-ota widen it for the copy only.
+#
+# Under the Open8030 radio firmware (S97ar8030 writes which one it started to
+# /run/ar8030.firmware) the uplink stays at 2.5 MHz anyway (its config
+# requires it), and this ground sets the video bandwidth and the frame
+# structure instead: --default-bandwidth 20 until the menu saves another
+# (ar8030.tuning.open8030), --frame-change from ar8030.frame_change (0 until
+# set).
 start_lifecycled() {
 	[ -x "$LIFECYCLED" ] || return 0
+	firmware_args=""
+	[ "$(cat /run/ar8030.firmware 2>/dev/null)" = open8030 ] &&
+		firmware_args="--firmware open8030 --default-bandwidth 20"
 	start-stop-daemon -S -q -b -m -p "$LIFECYCLED_PIDFILE" -x "$LIFECYCLED" -- \
 		--role dev \
 		--reset-method none \
 		--hook-dir /etc/ar8030/hooks.d \
 		--cfg-path "/lib/firmware/$BB_CFG" \
 		--default-bandwidth none \
+		$firmware_args \
 		$AR8030_LIFECYCLED_ARGS
 }
 

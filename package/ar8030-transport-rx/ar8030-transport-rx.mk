@@ -14,7 +14,10 @@
 #       >> $(O)/local.mk
 #
 # or as a plain environment variable to make.
-AR8030_TRANSPORT_RX_VERSION = fa08127f3bf3bda3187e375791f5e9c6b14a3f0d
+# ar8030-transport's open8030 branch (lifecycled --firmware open8030 and
+# --write-open8030-cfg, artosyn_drv net_datagram): not pushed yet, build with
+# AR8030_TRANSPORT_RX_OVERRIDE_SRCDIR until it is.
+AR8030_TRANSPORT_RX_VERSION = f039e3262b07521d72ef22de602eedb2a36578cd
 AR8030_TRANSPORT_RX_SITE = https://github.com/henkwiedig/ar8030-transport.git
 AR8030_TRANSPORT_RX_SITE_METHOD = git
 AR8030_TRANSPORT_RX_LICENSE = MIT

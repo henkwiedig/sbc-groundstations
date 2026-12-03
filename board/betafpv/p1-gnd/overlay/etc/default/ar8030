@@ -16,3 +16,11 @@ BB_CFG=ar8030/vr04_gnd.json
 # ar_net0 is ar8030-tun's with a 4 KiB TX buffer instead (see
 # /etc/network/interfaces.d/ar_net0).
 AR8030_MODULE_ARGS="native_net=0"
+
+# The AR8030's radio firmware: stock (BB_FW) or open8030 (Open8030,
+# /lib/firmware/ar8030/open8030.img, package open8030-firmware; the goggles
+# then set the video bandwidth and the frame structure, and ar_net0 is
+# artosyn_drv's own netdev). Set the air unit the same (AR8030_FIRMWARE in its
+# /etc/default/ar8030-transport-tx). Takes effect at the next radio start
+# (S97ar8030 and S98ar8030-transport-rx restart) or a reboot.
+AR8030_FIRMWARE="stock"

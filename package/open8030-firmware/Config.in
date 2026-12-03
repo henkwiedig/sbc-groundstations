@@ -1,0 +1,17 @@
+config BR2_PACKAGE_OPEN8030_FIRMWARE
+	bool "open8030-firmware"
+	depends on BR2_PACKAGE_AR8030_TRANSPORT_RX
+	help
+	  Open8030 (github.com/gehee/Open8030, MIT): an open radio firmware
+	  for the AR8030, installed next to the stock one as
+	  /lib/firmware/ar8030/open8030.img. Nothing changes until
+	  AR8030_FIRMWARE=open8030 in /etc/default/ar8030; set
+	  the air unit to open8030 as well. Prebuilt from source, see
+	  files/README.md.
+
+config BR2_PACKAGE_OPEN8030_FIRMWARE_PROFILE
+	string "board profile"
+	default "betafpv-p1-goggle"
+	depends on BR2_PACKAGE_OPEN8030_FIRMWARE
+	help
+	  files/<profile>.img is installed.

@@ -26,6 +26,17 @@ test -r /etc/default/ar8030 && . /etc/default/ar8030
 
 BB_FW=${BB_FW:-ar8030/ascent_gnd.img}
 BB_CFG=${BB_CFG:-ar8030/vr04_gnd.json}
+# AR8030_FIRMWARE (/etc/default/ar8030): stock (BB_FW, default) or open8030
+# (/lib/firmware/ar8030/open8030.img, package open8030-firmware; the air unit
+# runs open8030 too). Open8030 loads ar8030/open8030.json, which
+# ar8030-lifecycled --write-open8030-cfg writes from BB_CFG before every
+# start (the values Open8030's config parser requires): BB_CFG keeps the
+# pairing for both. The firmware a start runs goes to FIRMWARE_FILE, for
+# S98ar8030-transport-rx, the ar_net0 interface, the hooks and the menu.
+O8030_FW=ar8030/open8030.img
+O8030_CFG=ar8030/open8030.json
+LIFECYCLED=/usr/bin/ar8030-lifecycled
+FIRMWARE_FILE=/run/ar8030.firmware
 MODULE=artosyn_drv
 RESET_CHIP=ar-gpio1
 RESET_LINE=0
@@ -88,14 +99,49 @@ start_daemon() {
 	logger -t S97ar8030 "AR8030 up after ~$((i / 5))s, ar8030d started"
 }
 
+# Sets FIRMWARE: open8030 when asked for and everything it needs is there,
+# else stock.
+pick_firmware() {
+	FIRMWARE=stock
+	[ "$AR8030_FIRMWARE" = open8030 ] || return 0
+	if [ ! -f "/lib/firmware/$O8030_FW" ]; then
+		logger -t S97ar8030 "AR8030_FIRMWARE=open8030 but no /lib/firmware/$O8030_FW: running stock"
+		return 0
+	fi
+	# an older lifecycled would take the option for a daemon start
+	if ! "$LIFECYCLED" --help 2>&1 | grep -q -- --write-open8030-cfg; then
+		logger -t S97ar8030 "$LIFECYCLED has no --write-open8030-cfg: running stock"
+		return 0
+	fi
+	"$LIFECYCLED" --cfg-path "/lib/firmware/$BB_CFG" --write-open8030-cfg "/lib/firmware/$O8030_CFG" 2>&1 |
+		logger -t S97ar8030
+	if [ ! -f "/lib/firmware/$O8030_CFG" ]; then
+		logger -t S97ar8030 "no /lib/firmware/$O8030_CFG: running stock"
+		return 0
+	fi
+	FIRMWARE=open8030
+}
+
 start() {
 	if [ "x$AR8030_ENABLED" = "xfalse" ]; then
 		echo "Starting ar8030... skipped (disabled)"
 		return 0
 	fi
 	printf "Starting ar8030... "
+	pick_firmware
+	echo "$FIRMWARE" > "$FIRMWARE_FILE"
+	fw=$BB_FW cfg=$BB_CFG args=$AR8030_MODULE_ARGS
+	if [ "$FIRMWARE" = open8030 ]; then
+		# After AR8030_MODULE_ARGS, which they have to beat (its native_net=0):
+		# Open8030 has no datagram sockets and ar8030-tun does not frame
+		# packets on a stream socket, so ar_net0 is this module's own netdev,
+		# on a stream socket sized for Open8030's small ports (4/8 KiB).
+		fw=$O8030_FW cfg=$O8030_CFG
+		args="$AR8030_MODULE_ARGS native_net=1 net_datagram=0 net_tx_buf=4096 net_rx_buf=8192"
+	fi
+	logger -t S97ar8030 "radio firmware: $FIRMWARE ($fw)"
 	mkdir -p /run/modprobe.d
-	echo "options $MODULE fw_name=$BB_FW cfg_name=$BB_CFG $AR8030_MODULE_ARGS" > /run/modprobe.d/$MODULE.conf
+	echo "options $MODULE fw_name=$fw cfg_name=$cfg $args" > /run/modprobe.d/$MODULE.conf
 	rmmod $MODULE 2>/dev/null
 	reset_chip 0 || return 1
 	usleep 3000

@@ -194,6 +194,28 @@ lifecycled offers 200/100/25 mW (`--power-levels 200,100,25`, 23/20/14 dBm)
 and sets 200 at startup and on every connect: 23 dBm, BetaFPV's maximum for
 the VR04. At 23 the PA already costs ~4.5 dB uplink SNR against 20 dBm.
 
+## Open8030 (switchable radio firmware)
+
+The image also carries Open8030 (an open AR8030 radio firmware, MIT, built
+from source: package/open8030-firmware) as `/lib/firmware/ar8030/open8030.img`.
+`AR8030_FIRMWARE="open8030"` in `/etc/default/ar8030` selects it at the next
+radio start (`S98ar8030-transport-rx stop; S97ar8030 restart;
+S98ar8030-transport-rx start`) or a reboot; `stock` goes back. The P1 air unit
+has to run the same (`AR8030_FIRMWARE` in its `/etc/default/ar8030-transport-tx`).
+Under Open8030:
+
+- these goggles set the video bandwidth (5-40 MHz, 20 until the menu saves
+  another) and the frame structure (0 or 2, no mode 1). The menu's
+  Bandwidth and Frame Structure rows go to the goggles; no auto switch (the
+  config's `bw_auto` runs from the chip's start), so the Auto BW hook stays out
+- the chip loads `open8030.json`, which S97 writes from `vr04_gnd.json`
+  before every start (`ar8030-lifecycled --write-open8030-cfg`). Pairing
+  stays in `vr04_gnd.json`, for both firmwares
+- ar_net0 is artosyn_drv's own netdev on a stream socket (Open8030 has no
+  datagram sockets; ar8030-tun does not frame on a stream socket), see
+  `/usr/sbin/ar8030-net0`
+- the firmware a start runs is in `/run/ar8030.firmware`
+
 ## Unit log
 
 | unit | factory md5 | backup | notes |
