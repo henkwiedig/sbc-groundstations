@@ -198,10 +198,14 @@ the VR04. At 23 the PA already costs ~4.5 dB uplink SNR against 20 dBm.
 
 The image also carries Open8030 (an open AR8030 radio firmware, MIT, built
 from source: package/open8030-firmware) as `/lib/firmware/ar8030/open8030.img`.
-`AR8030_FIRMWARE="open8030"` in `/etc/default/ar8030` selects it at the next
-radio start (`S98ar8030-transport-rx stop; S97ar8030 restart;
-S98ar8030-transport-rx start`) or a reboot; `stock` goes back. The P1 air unit
-has to run the same (`AR8030_FIRMWARE` in its `/etc/default/ar8030-transport-tx`).
+GS -> Actions -> "Radio firmware: Open8030" / "Radio firmware: stock" switches
+the drone (over the link) and the goggles together (`/usr/bin/ar8030-firmware`;
+the video is back after ~30 s). Without a link it switches the goggles only and
+says so: run it again once linked (an Open8030 drone links with stock goggles).
+By hand: `AR8030_FIRMWARE` in `/etc/default/ar8030` here and in the P1's
+`/etc/default/ar8030-transport-tx`, then a radio restart (`S98ar8030-transport-rx
+stop; S97ar8030 restart; S98ar8030-transport-rx start`, the P1's
+`S65ar8030-transport-tx restart`) or a reboot.
 Under Open8030:
 
 - these goggles set the video bandwidth (5-40 MHz, 20 until the menu saves

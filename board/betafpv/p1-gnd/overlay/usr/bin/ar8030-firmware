@@ -1,0 +1,127 @@
+#!/bin/sh
+#
+# ar8030-firmware open8030|stock -- switches the AR8030 radio firmware of the
+# air unit and of these goggles together (GS -> Actions in the menu, see
+# /etc/pixelpilot.yaml; also usable from a shell).
+#
+# The air unit goes first, over the link: AR8030_FIRMWARE in its
+# /etc/default/ar8030-transport-tx, then its S65ar8030-transport-tx restarts,
+# detached (the link, and with it this session, drops a second later). Then
+# these goggles: AR8030_FIRMWARE in /etc/default/ar8030 and the radio restarts
+# (S98 stop, S97 restart, S98 start). The link is back after ~30 s, pairing
+# included (both firmwares keep it in the stock config). A unit that already
+# runs the firmware asked for is left alone.
+#
+# Without a link to the air unit only these goggles switch, and the run ends
+# with a message (the menu shows it): run it again once the link is up. An
+# Open8030 air unit links with stock goggles, so "stock" always gets the link
+# back to where it can switch the air unit too.
+#
+# Exit 0 = switched (or nothing to do): the menu shows nothing, the video
+# drops and comes back. Anything else comes with a message.
+
+TARGET=$1
+case "$TARGET" in
+open8030 | stock) ;;
+*)
+	echo "Usage: $0 open8030|stock"
+	exit 2
+	;;
+esac
+
+AIR_IP=${AIR_IP:-192.168.100.1}
+SSH_PASS=${SSH_PASS:-12345}
+LOG_TAG=ar8030-firmware
+
+say() {
+	echo "$*"
+	logger -t $LOG_TAG "$*"
+}
+
+# The air unit's part: prints "same", "switching" or a reason it can't, and
+# exits 0 for the first two.
+AIR_SCRIPT='t=$1
+f=/etc/default/ar8030-transport-tx
+if ! grep -q "^AR8030_FIRMWARE=" "$f"; then
+	echo "The drone image has no radio firmware switch: update it."
+	exit 3
+fi
+if [ "$t" = open8030 ] && [ ! -f /lib/firmware/ar8030/open8030.img ]; then
+	echo "The drone image has no Open8030 firmware."
+	exit 4
+fi
+changed=0
+if ! grep -q "^AR8030_FIRMWARE=\"$t\"\$" "$f"; then
+	sed -i "s/^AR8030_FIRMWARE=.*/AR8030_FIRMWARE=\"$t\"/" "$f" && sync
+	changed=1
+fi
+running=$(cat /run/ar8030.firmware 2>/dev/null)
+if [ "$running" = "$t" ] || { [ -z "$running" ] && [ $changed = 0 ]; }; then
+	echo same
+	exit 0
+fi
+logger -t ar8030-firmware "switching the radio to $t (asked by the goggles)"
+nohup sh -c "sleep 1; /etc/init.d/S65ar8030-transport-tx restart" </dev/null >/dev/null 2>&1 &
+echo switching'
+
+air_ssh() {
+	timeout -k 1 15 sshpass -p "$SSH_PASS" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+		-o ConnectTimeout=5 -o LogLevel=ERROR root@"$AIR_IP" "$@"
+}
+
+# These goggles' part: 0 = switching, 1 = already there, >1 = can't.
+switch_goggles() {
+	f=/etc/default/ar8030
+	if ! grep -q "^AR8030_FIRMWARE=" "$f"; then
+		say "These goggles' image has no radio firmware switch."
+		return 3
+	fi
+	if [ "$TARGET" = open8030 ] && [ ! -f /lib/firmware/ar8030/open8030.img ]; then
+		say "These goggles' image has no Open8030 firmware."
+		return 4
+	fi
+	changed=0
+	if ! grep -q "^AR8030_FIRMWARE=\"$TARGET\"\$" "$f"; then
+		sed -i "s/^AR8030_FIRMWARE=.*/AR8030_FIRMWARE=\"$TARGET\"/" "$f" && sync
+		changed=1
+	fi
+	running=$(cat /run/ar8030.firmware 2>/dev/null)
+	if [ "$running" = "$TARGET" ] || { [ -z "$running" ] && [ $changed = 0 ]; }; then
+		return 1
+	fi
+	logger -t $LOG_TAG "switching the goggles' radio to $TARGET"
+	nohup sh -c "sleep 2; /etc/init.d/S98ar8030-transport-rx stop; /etc/init.d/S97ar8030 restart
+		sleep 2; /etc/init.d/S98ar8030-transport-rx start" </dev/null >/dev/null 2>&1 &
+	return 0
+}
+
+air=$(air_ssh sh -s "$TARGET" <<EOF 2>/dev/null
+$AIR_SCRIPT
+EOF
+)
+air_rc=$?
+
+switch_goggles
+gs_rc=$?
+[ $gs_rc -gt 1 ] && exit 1
+
+case "$air_rc:$air" in
+0:switching | 0:same)
+	logger -t $LOG_TAG "radio firmware $TARGET: drone $air, goggles $([ $gs_rc = 0 ] && echo switching || echo same)"
+	exit 0
+	;;
+[34]:*)
+	say "$air"
+	[ $gs_rc = 0 ] && say "These goggles switch to $TARGET anyway."
+	exit 1
+	;;
+*)
+	if [ $gs_rc = 0 ]; then
+		say "The drone is not reachable: only these goggles switch to $TARGET."
+	else
+		say "The drone is not reachable: these goggles already run $TARGET, the drone was not switched."
+	fi
+	say "Run this again once the link is up to switch the drone too."
+	exit 1
+	;;
+esac
