@@ -211,6 +211,40 @@ waybeam_refresh_style() {
     [ "$(waybeam_backend)" = "ar9311" ] && get_waybeam_value video0.refreshStyle
 }
 
+# Focus mode (waybeam fpv.roi*): the centre of the picture keeps more detail,
+# the edges less. The air's ar8030-transport-tx switches it on below its -F
+# rate through fpv.roiEnabled (live; P1 and Ascent run -F 3000). Its strength,
+# fpv.roiQp, is this developer switch: 0 leaves the picture alone on every
+# backend (no regions on CV610, no map offsets and no rate factor on the
+# AR9311), WAYBEAM_FOCUS_QP (waybeam's own default) is on. /set saves it, so
+# it holds across reboots. Empty where the air has no focus mode: a waybeam
+# before 0.103.0 on a P1, or a P1 kernel without the focus offsets (wave5
+# patch 0014) -- /api/v1/capabilities says so, /get would still answer.
+WAYBEAM_FOCUS_QP=-20
+
+waybeam_focus() {
+    local qp
+    [ "$(curl -s -m "$WAYBEAM_TIMEOUT" "http://$REMOTE_IP/api/v1/capabilities" 2>/dev/null \
+        | jq -r '.data.fields["fpv.roi_qp"].supported // false' 2>/dev/null)" = "true" ] || return 0
+    qp=$(get_waybeam_value fpv.roiQp)
+    case "$qp" in
+        "") ;;
+        0)  echo 0 ;;
+        *)  echo 1 ;;
+    esac
+}
+
+set_waybeam_focus() {
+    local qp=0
+    case "$1" in
+        on|true|1|yes) qp=$WAYBEAM_FOCUS_QP ;;
+    esac
+    curl -s -m "$WAYBEAM_TIMEOUT" "http://$REMOTE_IP/api/v1/set?fpv.roiQp=${qp}" 2>/dev/null \
+        | jq -e '.ok == true' >/dev/null 2>&1 && return 0
+    echo "The drone did not take it: it needs a link and an air unit with focus mode." >&2
+    return 2
+}
+
 # Live image tuning through waybeam's IQ API (/api/v1/iq, /api/v1/iq/set --
 # CV610 "_schema" shape: data.<group>.fields.<dotted field>). Live only:
 # nothing here is persisted, the ISP falls back to the sensor tuning file
@@ -967,6 +1001,9 @@ case "$@" in
             emit_values "n/a"
         fi
         ;;
+    "get air waybeam video_focus")
+        waybeam_focus
+        ;;
     "get air waybeam audio_enabled")
         [ "$(get_waybeam_value audio.enabled)" = "true" ] && echo 1 || echo 0
         ;;
@@ -1017,6 +1054,9 @@ case "$@" in
         ;;
     "set air waybeam video_refresh_style"*)
         [ "$5" != "n/a" ] && set_waybeam_value video0.refreshStyle "$5"
+        ;;
+    "set air waybeam video_focus"*)
+        set_waybeam_focus "$5"
         ;;
     "set air waybeam audio_enabled"*)
         [ "$5" = "on" ] && set_waybeam_value audio.enabled true || set_waybeam_value audio.enabled false
