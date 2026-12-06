@@ -245,6 +245,35 @@ set_waybeam_focus() {
     return 2
 }
 
+# PC video, a developer switch: the air unit sends the picture of a computer
+# on its USB port in place of its camera's. ar8030-netfeed takes waybeam's
+# place at the encoder's frame ring and on its port; the air's own
+# "netfeed-video on|off" swaps the two (and shows that computer a small drive
+# with the sender scripts). Nothing is saved: a reboot of the air unit brings
+# the camera back. Whether it is on is asked of netfeed itself --
+# /netfeed/status is its own path, waybeam answers 404 there -- so reading
+# the switch needs no login. Setting it does: there is no API for it.
+air_pc_video() {
+    curl -s -m "$WAYBEAM_TIMEOUT" "http://$REMOTE_IP/netfeed/status" 2>/dev/null \
+        | jq -e '.ok == true' >/dev/null 2>&1 && echo 1 || echo 0
+}
+
+set_air_pc_video() {
+    local arg=off out rc
+    case "$1" in
+        on|true|1|yes) arg=on ;;
+    esac
+    out=$($SSH "netfeed-video $arg" 2>&1)
+    rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    case "$rc" in
+        127) echo "This air unit has no PC video input." >&2 ;;
+        124|137|143|255) echo "The drone did not answer." >&2 ;;
+        *) echo "${out:-netfeed-video $arg: exit $rc}" | tail -n 1 >&2 ;;
+    esac
+    return 2
+}
+
 # Live image tuning through waybeam's IQ API (/api/v1/iq, /api/v1/iq/set --
 # CV610 "_schema" shape: data.<group>.fields.<dotted field>). Live only:
 # nothing here is persisted, the ISP falls back to the sensor tuning file
@@ -1004,6 +1033,9 @@ case "$@" in
     "get air waybeam video_focus")
         waybeam_focus
         ;;
+    "get air waybeam video_pc_input")
+        air_pc_video
+        ;;
     "get air waybeam audio_enabled")
         [ "$(get_waybeam_value audio.enabled)" = "true" ] && echo 1 || echo 0
         ;;
@@ -1057,6 +1089,9 @@ case "$@" in
         ;;
     "set air waybeam video_focus"*)
         set_waybeam_focus "$5"
+        ;;
+    "set air waybeam video_pc_input"*)
+        set_air_pc_video "$5"
         ;;
     "set air waybeam audio_enabled"*)
         [ "$5" = "on" ] && set_waybeam_value audio.enabled true || set_waybeam_value audio.enabled false
