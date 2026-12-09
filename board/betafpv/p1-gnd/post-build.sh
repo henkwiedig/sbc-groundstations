@@ -4,13 +4,16 @@
 # after board/common/post-build-script.sh: drops what the common overlay
 # brings for the Rockchip boards' U-Boot/display, and stops the build if what
 # the unit needs to come up is missing. $2 (BR2_ROOTFS_POST_SCRIPT_ARGS) is
-# the unit's board directory, whose device.env names its display drivers.
+# the unit's board directory, whose device.env names its display drivers
+# and whether PixelPilot's vsync lock is on (VSYNC_LOCK).
 
 set -e
 DEVICE_DIR=$2
 [ -f "${DEVICE_DIR}/device.env" ] ||
 	{ echo "post-build: no device.env in '${DEVICE_DIR}' (BR2_ROOTFS_POST_SCRIPT_ARGS)"; exit 1; }
 . "${DEVICE_DIR}/device.env"
+[ -n "${VSYNC_LOCK+set}" ] ||
+	{ echo "post-build: no VSYNC_LOCK in '${DEVICE_DIR}/device.env' (\"--vsync-lock\" or \"\")"; exit 1; }
 cd "${TARGET_DIR}"
 
 rm -rf boot/extlinux boot/uboot-menu.env usr/share/splash.bmp usr/share/splash-bg.bmp \
@@ -50,9 +53,7 @@ done
 # its H.264 encodes bit-exact there).
 # The link is the AR8030 (no WiFi): the menu's link pages and the link
 # widgets come from lifecycled.
-# Vsync lock on, as on the VRX Pro: artosyn_vo's pclk_hz trims the display's
-# pixel clock (+-1000 ppm measured exact on the VR04's panel, no DSI errors),
-# so the display follows the camera.
+# Vsync lock: per unit, VSYNC_LOCK in device.env ("--vsync-lock" or empty).
 [ ! -f etc/default/pixelpilot ] ||
 	sed -i -e 's/^PIXELPILOT_DVR_BITRATE=.*/PIXELPILOT_DVR_BITRATE="20000"/' \
 		-e 's/^PIXELPILOT_DVR_FPS=.*/PIXELPILOT_DVR_FPS="60"/' \
@@ -60,9 +61,9 @@ done
 		-e 's/^PIXELPILOT_DVR_OSD=.*/PIXELPILOT_DVR_OSD="--dvr-osd"/' \
 		-e 's/^PIXELPILOT_DVR_MODE=.*/PIXELPILOT_DVR_MODE="raw"/' \
 		-e 's/^PIXELPILOT_RX_MODE=.*/PIXELPILOT_RX_MODE="artosyn"/' \
-		-e 's/^PIXELPILOT_VSYNC_LOCK=.*/PIXELPILOT_VSYNC_LOCK="--vsync-lock"/' etc/default/pixelpilot
-grep -q '^PIXELPILOT_VSYNC_LOCK="--vsync-lock"' etc/default/pixelpilot ||
-	{ echo "post-build: no PIXELPILOT_VSYNC_LOCK in etc/default/pixelpilot"; exit 1; }
+		-e "s/^PIXELPILOT_VSYNC_LOCK=.*/PIXELPILOT_VSYNC_LOCK=\"${VSYNC_LOCK}\"/" etc/default/pixelpilot
+grep -q "^PIXELPILOT_VSYNC_LOCK=\"${VSYNC_LOCK}\"\$" etc/default/pixelpilot ||
+	{ echo "post-build: PIXELPILOT_VSYNC_LOCK is not '${VSYNC_LOCK}' in etc/default/pixelpilot"; exit 1; }
 grep -q '^PIXELPILOT_DVR_MODE="raw"' etc/default/pixelpilot &&
 	grep -q '^PIXELPILOT_DVR_OSD="--dvr-osd"' etc/default/pixelpilot ||
 	{ echo "post-build: DVR defaults not set in etc/default/pixelpilot"; exit 1; }

@@ -195,9 +195,12 @@ An OpenIPC image carries its unit's device tree: sysupgrade (SD card or
   is read from stock's code, not seen. On the tester's VRX it answers on
   i2c0, as stock 2.1.4 has it.
 - GPIO 107 (reset, active low) and 67 (HPD) likewise.
-- Whether the bridge locks to this DSI timing and keeps the picture under
-  the vsync lock's +-1000 ppm pixel clock trims (`--vsync-lock` is on, as on
-  the VR04).
+- The vsync lock: `--vsync-lock` does not work on the VRX (tester reports,
+  2026-12), so the image ships it off (`VSYNC_LOCK=""` in `device.env`;
+  the VR04 keeps it on). Whether the LT9611EX keeps the picture under the
+  lock's +-1000 ppm pixel clock trims, and what fails, is open until a
+  VRX is here. On a unit: `PIXELPILOT_VSYNC_LOCK="--vsync-lock"` in
+  /etc/default/pixelpilot and restart S99pixelpilot.
 - Whether the LT9611EX locks to each mode's DSI timing. The SoC side of all
   five rows ran on a VR04 with this image (RAM boot, 2026-11-02, the bridge
   driver in its no-I2C mode): each mode set through DRM scans at its rate
