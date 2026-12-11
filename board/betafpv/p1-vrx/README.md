@@ -195,12 +195,19 @@ An OpenIPC image carries its unit's device tree: sysupgrade (SD card or
   is read from stock's code, not seen. On the tester's VRX it answers on
   i2c0, as stock 2.1.4 has it.
 - GPIO 107 (reset, active low) and 67 (HPD) likewise.
-- The vsync lock: `--vsync-lock` does not work on the VRX (tester reports,
-  2026-12), so the image ships it off (`VSYNC_LOCK=""` in `device.env`;
-  the VR04 keeps it on). Whether the LT9611EX keeps the picture under the
-  lock's +-1000 ppm pixel clock trims, and what fails, is open until a
-  VRX is here. On a unit: `PIXELPILOT_VSYNC_LOCK="--vsync-lock"` in
-  /etc/default/pixelpilot and restart S99pixelpilot.
+- The vsync lock's trim slews (`VSYNC_LOCK="--vsync-lock --vsync-lock-slew
+  1"` in `device.env`). Measured on a Nano (2026-12-11, HDMI capture stick
+  as the sink): `pclk_hz` moves the VO's refresh 1:1 (+400/+800/+1000 ppm
+  in, +402/+802/+997 out, no DSI error), and the HDMI picture keeps any
+  offset held (+300 ppm for 10 s), but every step in it shows: 400 ppm
+  steps lose the sink (black, no OSD), 100 ppm shift the picture sideways
+  and back, 20 ppm less so. Ramps of 1 or 0.2 ppm per frame are clean, 5
+  maybe a slight shift now and then. Without the limit the lock stepped
+  the trim by up to 400 ppm every 0.5 s (the tester reports, 2026-12:
+  picture drops out and jumps). With 1 ppm per refresh: clean picture,
+  lock in 20-35 s (6 s without), 0-5 drops per 10 s, target ~40-45 ms.
+  Whether the stick or the LT9611EX is the sensitive part is not known; a
+  goggle or TV as the sink is untested.
 - Whether the LT9611EX locks to each mode's DSI timing. The SoC side of all
   five rows ran on a VR04 with this image (RAM boot, 2026-11-02, the bridge
   driver in its no-I2C mode): each mode set through DRM scans at its rate

@@ -13,7 +13,7 @@ DEVICE_DIR=$2
 	{ echo "post-build: no device.env in '${DEVICE_DIR}' (BR2_ROOTFS_POST_SCRIPT_ARGS)"; exit 1; }
 . "${DEVICE_DIR}/device.env"
 [ -n "${VSYNC_LOCK+set}" ] ||
-	{ echo "post-build: no VSYNC_LOCK in '${DEVICE_DIR}/device.env' (\"--vsync-lock\" or \"\")"; exit 1; }
+	{ echo "post-build: no VSYNC_LOCK in '${DEVICE_DIR}/device.env' (\"--vsync-lock ...\" or \"\")"; exit 1; }
 cd "${TARGET_DIR}"
 
 rm -rf boot/extlinux boot/uboot-menu.env usr/share/splash.bmp usr/share/splash-bg.bmp \
@@ -53,7 +53,8 @@ done
 # its H.264 encodes bit-exact there).
 # The link is the AR8030 (no WiFi): the menu's link pages and the link
 # widgets come from lifecycled.
-# Vsync lock: per unit, VSYNC_LOCK in device.env ("--vsync-lock" or empty).
+# Vsync lock: per unit, VSYNC_LOCK in device.env ("--vsync-lock" and its
+# options, or empty).
 [ ! -f etc/default/pixelpilot ] ||
 	sed -i -e 's/^PIXELPILOT_DVR_BITRATE=.*/PIXELPILOT_DVR_BITRATE="20000"/' \
 		-e 's/^PIXELPILOT_DVR_FPS=.*/PIXELPILOT_DVR_FPS="60"/' \
