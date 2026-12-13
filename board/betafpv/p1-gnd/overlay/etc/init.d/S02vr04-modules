@@ -6,13 +6,15 @@
 # I/O rail -- then the SD/SDIO host glue, ADC (buttons), SoC temperature and
 # PWM (backlight, buzzer), and the wave5 decoder/encoder: udev's coldplug
 # alone left it out on the SinYine F1 VRX (no /dev/video*, PixelPilot "no
-# device decodes H.265"), while a modprobe brings it up. Last the two engines
-# that PixelPilot burns the OSD into recordings with, which no device binds:
-# the dw-axi-dmac copy shim and the GE2D.
+# device decodes H.265"), while a modprobe brings it up. Last what PixelPilot
+# burns the OSD into recordings with: the mmz dma-heap its frames come from
+# (coldplug left that one out too, on the P1 HD VRX: S10udevd triggers before
+# udevd listens, and the first devices' events are lost), and two engines no
+# device binds, the dw-axi-dmac copy shim and the GE2D.
 
 case "$1" in
 start)
-	for m in artosyn_gpio dw_mci-artosyn artosyn_adc artosyn_protemp artosyn_pwm wave5 ml_dmablit artosyn_ge2d; do
+	for m in artosyn_gpio dw_mci-artosyn artosyn_adc artosyn_protemp artosyn_pwm wave5 ml_mmzheap ml_dmablit artosyn_ge2d; do
 		modprobe $m || echo "S02vr04-modules: $m did not load"
 	done
 	;;
