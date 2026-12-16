@@ -163,8 +163,10 @@ framebuffer layer has one; stock's filter), so a 720p stream fills the
 panel, PixelPilot asking DRM for the scaled plane as on the Rockchip
 targets (video at the panel's size stays on the overlay as before); and
 that layer's chroma strides come from the frame (they were fixed at a
-1920-wide frame's). The timing-from-mode patch is the VRX's and does
-nothing without its device-tree property.
+1920-wide frame's); the scaler's filter tables go in again at the next two
+vsyncs, as the scaler only takes them once it is live (0004). The
+timing-from-mode patch is the VRX's and does nothing without its
+device-tree property.
 
 ## RF front end
 

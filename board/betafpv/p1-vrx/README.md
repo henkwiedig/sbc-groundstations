@@ -39,6 +39,10 @@ to stock from the SD card.
   - 0002 artosyn_vo: video scaled to the screen through the framebuffer
     layer's scaler (stock's filter tables), and that layer's real chroma
     stride registers
+  - 0004 artosyn_vo: the scaler's filter tables written again at the next
+    two vsyncs (it only takes them once it is live; written before, a 720p
+    screen showed every other line or column black, in tiles, until the
+    video went away and came back)
 
   then this unit's (`linux-patches/`):
   - 0001 artosyn_dsi: DSI line timing, lane rate and MIPI TX PLL from the

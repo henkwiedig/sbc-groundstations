@@ -1,0 +1,199 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Henk Wiedig <henk@wiedig.de>
+Date: Wed, 16 Dec 2026 23:30:00 +0100
+Subject: [PATCH] drm/artosyn: vo: reload the scaler filter tables at the next
+ vsyncs
+
+The framebuffer layer's scaler only takes its filter tables while
+FB_CONFIG bit22 is live, i.e. from the frame start after the commit
+that sets it. ar_vo_show_scaled wrote them right after setting bit22,
+so the first scaled frame after a boot never got them. On a P1 HD VRX
+at 720p (a 1080p stream scaled 1.5x) the picture then showed every
+other line or column black, in tiles one filter phase wide (the
+factor's 1/32 px drift: ~80 px by ~45 lines), until the video went away
+and came back, which loads the tables a second time. Writing the same
+tables again with the scaler live cleaned the picture at once.
+
+Keep the tables in struct ar_vo and have the vsync IRQ write them again
+at the next two vsyncs, under a spinlock shared with the commit's own
+load (both use the index/data ports), holding a vblank reference until
+then. Going back to the primary or disabling the pipe cancels the
+reload.
+
+Checked on a P1 HD VRX at 720p: 3 out of 3 boots into a running stream
+scrambled before, clean with this.
+
+---
+--- a/drivers/gpu/drm/artosyn/artosyn_vo.c
++++ b/drivers/gpu/drm/artosyn/artosyn_vo.c
+@@ -202,6 +202,18 @@
+ 	/* the framebuffer layer scans video0 through the scaler (src -> dst), not the primary */
+ 	bool				fb_scaled;
+ 	u32				scl_sw, scl_sh, scl_dw, scl_dh;
++	/*
++	 * The scaler's filter tables, and how many vsyncs still load them again: the scaler
++	 * takes them only while FB_CONFIG bit22 is live, i.e. from the frame start after the
++	 * commit that sets it, and the commit writes them before that. scl_lock orders the
++	 * commit's and the vsync IRQ's table writes (both use the index/data ports);
++	 * scl_vblank_ref keeps the vsync IRQ on until the reload is done.
++	 */
++	spinlock_t			scl_lock;
++	u32				scl_htab[AR_COEF_WORDS];
++	u32				scl_vtab[AR_COEF_WORDS];
++	unsigned int			scl_reload;
++	bool				scl_vblank_ref;
+ 
+ 	/* 1 Hz stall watchdog, logging only: a dead vsync IRQ is otherwise unobservable
+ 	 * once userspace stops committing.
+@@ -494,18 +506,57 @@
+ 	return src > 1 && dst > 1 ? ((src - 1) << 16) / (dst - 1) : 0;
+ }
+ 
+-static void ar_vo_load_filter(struct ar_vo *vo, u32 index_reg, u32 data_reg, u32 src, u32 dst)
++static void ar_vo_write_filter(struct ar_vo *vo, u32 index_reg, u32 data_reg, const u32 *words)
+ {
+-	u32 words[AR_COEF_WORDS];
+ 	int i;
+ 
+-	ar_coef_table(words, AR_VO_TAPS, src, dst);
+ 	writel(0, vo->regs + index_reg);
+ 	for (i = 0; i < AR_COEF_WORDS; i++)
+ 		writel(words[i], vo->regs + data_reg);
+ 	writel(0, vo->regs + index_reg);
+ }
+ 
++/* Both filter tables, back to back (a load spread over frame starts comes out mangled);
++ * the caller holds scl_lock.
++ */
++static void ar_vo_write_tables(struct ar_vo *vo)
++{
++	ar_vo_write_filter(vo, VO_FB_HFILTER_INDEX, VO_FB_HFILTER_DATA, vo->scl_htab);
++	ar_vo_write_filter(vo, VO_FB_VFILTER_INDEX, VO_FB_VFILTER_DATA, vo->scl_vtab);
++}
++
++/* No more table reloads (the layer goes unscaled or the pipe off). */
++static void ar_vo_cancel_reload(struct ar_vo *vo)
++{
++	unsigned long flags;
++	bool put;
++
++	spin_lock_irqsave(&vo->scl_lock, flags);
++	vo->scl_reload = 0;
++	put = vo->scl_vblank_ref;
++	vo->scl_vblank_ref = false;
++	spin_unlock_irqrestore(&vo->scl_lock, flags);
++	if (put)
++		drm_crtc_vblank_put(&vo->pipe.crtc);
++}
++
++/* vsync IRQ: the table reloads ar_vo_show_scaled left, now that bit22 is live. */
++static bool ar_vo_reload_tables(struct ar_vo *vo)
++{
++	bool put = false;
++
++	spin_lock(&vo->scl_lock);
++	if (vo->scl_reload) {
++		ar_vo_write_tables(vo);
++		if (!--vo->scl_reload) {
++			put = vo->scl_vblank_ref;
++			vo->scl_vblank_ref = false;
++		}
++	}
++	spin_unlock(&vo->scl_lock);
++	return put;
++}
++
+ /* FB_SIZE of the unscaled layer: the screen */
+ static u32 ar_vo_fb_size(struct ar_vo *vo, const struct drm_display_mode *m)
+ {
+@@ -525,11 +576,24 @@
+ }
+ 
+ /* The framebuffer layer onto a scaled video0 frame: format and scaler, then the address. The
+- * filter tables go in last, with bit22 already set, as on the bench.
++ * filter tables go in last, and again at the next two vsyncs: the scaler only takes them
++ * while bit22 is live, which it is from the next frame start on. Written only here, right
++ * after bit22, they were lost whenever the scaler had not been on before (the first scaled
++ * frame after a boot: a P1 HD VRX at 720p showed every other line or column black, in
++ * tiles one filter phase wide, until the video went away and came back). Rewritten with
++ * the scaler live, the picture is clean at once (checked on a VRX, 2026-12-16).
+  */
+ static void ar_vo_show_scaled(struct ar_vo *vo, struct drm_plane_state *vs,
+ 			      u32 sw, u32 sh, u32 dw, u32 dh)
+ {
++	u32 htab[AR_COEF_WORDS], vtab[AR_COEF_WORDS];
++	unsigned long flags;
++	bool got, put = false;
++
++	ar_coef_table(htab, AR_VO_TAPS, sw, dw);
++	ar_coef_table(vtab, AR_VO_TAPS, sh, dh);
++	got = drm_crtc_vblank_get(&vo->pipe.crtc) == 0;
++
+ 	ar_vo_program_layer(vo, vs->fb, true);
+ 	writel(AR_VO_TAPS | AR_VO_TAPS << 4, vo->regs + VO_FB_SCALE_CFG);
+ 	writel(ar_vo_scale_factor(sw, dw), vo->regs + VO_FB_SCALE_X);
+@@ -538,8 +602,19 @@
+ 	ar_vo_set_fb_addr(vo, vs);
+ 	vo->cur_cfg |= VO_MAIN_START;
+ 	writel(vo->cur_cfg, vo->regs + VO_MAIN_CTRL);
+-	ar_vo_load_filter(vo, VO_FB_HFILTER_INDEX, VO_FB_HFILTER_DATA, sw, dw);
+-	ar_vo_load_filter(vo, VO_FB_VFILTER_INDEX, VO_FB_VFILTER_DATA, sh, dh);
++
++	spin_lock_irqsave(&vo->scl_lock, flags);
++	memcpy(vo->scl_htab, htab, sizeof(htab));
++	memcpy(vo->scl_vtab, vtab, sizeof(vtab));
++	ar_vo_write_tables(vo);
++	vo->scl_reload = 2;
++	if (got) {
++		put = vo->scl_vblank_ref;	/* a reload still pending holds one already */
++		vo->scl_vblank_ref = true;
++	}
++	spin_unlock_irqrestore(&vo->scl_lock, flags);
++	if (put)
++		drm_crtc_vblank_put(&vo->pipe.crtc);
+ 
+ 	vo->fb_scaled = true;
+ 	vo->scl_sw = sw;
+@@ -554,6 +629,7 @@
+ {
+ 	ar_vo_program_layer(vo, state->fb, false);
+ 	if (vo->fb_scaled) {
++		ar_vo_cancel_reload(vo);
+ 		writel(0, vo->regs + VO_FB_SCALE_CFG);
+ 		writel(0, vo->regs + VO_FB_SCALE_X);
+ 		writel(0, vo->regs + VO_FB_SCALE_Y);
+@@ -676,6 +752,7 @@
+ {
+ 	struct ar_vo *vo = to_ar_vo(pipe->crtc.dev);
+ 
++	ar_vo_cancel_reload(vo);
+ 	drm_crtc_vblank_off(&pipe->crtc);
+ 	writel(0, vo->regs + VO_MAIN_CTRL);
+ 
+@@ -998,6 +1075,7 @@
+ {
+ 	struct ar_vo *vo = data;
+ 	u32 status = readl(vo->regs + VO_INT_STATUS);
++	bool put;
+ 
+ 	atomic_inc(&vo->irq_total);
+ 	if (!(status & VO_INT_VSYNC)) {
+@@ -1011,7 +1089,10 @@
+ 	 */
+ 	writel(status, vo->regs + VO_INT_STATUS);
+ 	atomic_inc(&vo->irq_vsync);
++	put = ar_vo_reload_tables(vo);
+ 	drm_crtc_handle_vblank(&vo->pipe.crtc);
++	if (put)
++		drm_crtc_vblank_put(&vo->pipe.crtc);
+ 
+ 	return IRQ_HANDLED;
+ }
+@@ -1211,6 +1292,7 @@
+ 
+ 	drm_mode_config_reset(&vo->drm);
+ 
++	spin_lock_init(&vo->scl_lock);
+ 	ret = devm_request_irq(dev, irq, ar_vo_irq, 0, "artosyn-vo", vo);
+ 	if (ret)
+ 		return ret;
