@@ -36,9 +36,12 @@ config BR2_PACKAGE_AR8030_TRANSPORT_RX
 	  the air's sysupgrade --asw=<url|file> --copy-overlay.
 
 	  And /usr/bin/p1-ota, the same for a BetaFPV P1 air unit: it copies
-	  an OpenIPC P1_SKY_*.img into the air's /tmp over ssh and runs the
-	  air's sysupgrade on it, which keeps the settings and pairing.
-	  A stock image puts BetaFPV's or SinYine's stock firmware back.
+	  an OpenIPC P1_SKY_*.img (P1_SKY_AIO_*.img for the P1 SKY AIO) into
+	  the air's /tmp over ssh and runs the air's sysupgrade on it, which
+	  keeps the settings and pairing. A stock image puts BetaFPV's or
+	  SinYine's stock firmware back. It asks the air which flash it boots
+	  from and refuses an image for the other unit before copying: NAND
+	  images for the P1 SKY air unit, NOR (AIO) images for the AIO.
 
 	  /usr/bin/air-ota picks the one for an image by its header;
 	  PixelPilot's Drone -> Actions -> OTA update runs it.
