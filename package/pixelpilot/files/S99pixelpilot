@@ -35,9 +35,12 @@ stop() {
 	rm -f $PIDFILE
 	start-stop-daemon -K -q -n pixelpilot && rc=0
 	# Gone before a start opens the display again (with --vsync-lock it
-	# puts the refresh rate back on the way out).
+	# puts the refresh rate back on the way out), and before a poweroff goes
+	# on: a recording in progress is finished first, its mp4 written to the
+	# end, which takes as long as the SD card needs for what it has not
+	# written yet. pixelpilot gives up on that itself after 40 s.
 	i=0
-	while pidof pixelpilot >/dev/null && [ $i -lt 30 ]; do
+	while pidof pixelpilot >/dev/null && [ $i -lt 450 ]; do
 		sleep 0.1
 		i=$((i + 1))
 	done
