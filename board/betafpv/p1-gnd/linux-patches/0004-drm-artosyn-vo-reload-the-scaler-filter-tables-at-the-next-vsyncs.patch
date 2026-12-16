@@ -189,11 +189,11 @@ scrambled before, clean with this.
  
  	return IRQ_HANDLED;
  }
-@@ -1211,6 +1292,7 @@
- 
- 	drm_mode_config_reset(&vo->drm);
- 
+@@ -1116,6 +1197,7 @@
+ 	vo = devm_drm_dev_alloc(dev, &ar_vo_drm_driver, struct ar_vo, drm);
+ 	if (IS_ERR(vo))
+ 		return PTR_ERR(vo);
 +	spin_lock_init(&vo->scl_lock);
- 	ret = devm_request_irq(dev, irq, ar_vo_irq, 0, "artosyn-vo", vo);
- 	if (ret)
- 		return ret;
+ 
+ 	platform_set_drvdata(pdev, vo);
+ 
