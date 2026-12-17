@@ -541,7 +541,7 @@
         {
             "name": "Sync state",
             "type": "TplTextWidget",
-            "__comment": "locked / locking / free (video rate not lockable) / idle, and the refresh rate trim",
+            "__comment": "locked / locking / hold (frames coming in unevenly: newest frames, the lock kept) / free (video rate not lockable) / idle, and the refresh rate trim",
             "x": -250,
             "y": 535,
             "template": "SYNC %s %d ppm",
