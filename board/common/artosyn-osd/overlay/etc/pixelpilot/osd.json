@@ -1,309 +1,14 @@
 {
     "format": "0.0.1",
     "assets_dir": "/usr/share/pixelpilot/",
+    "__comment": "The default layout: link, throughput, latency and recording only, no background box, at the right edge and centred vertically on any screen size (x/y anchors need PixelPilot with osd_pos.hpp). Developer mode (GS > System > Version, Enter 7 times) switches to osd-developer.json next to this file, which has every stat.",
     "widgets": [
-        {
-            "name": "Metrics background",
-            "type": "BoxWidget",
-            "x": -270,
-            "y": 0,
-            "width": 270,
-            "height": 285,
-            "color": {
-                "r": 0.0,
-                "g": 0.0,
-                "b": 0.0,
-                "alpha": 0.4
-            },
-            "facts": []
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "APFPV RSSI of antenna 1",
-            "x": -250,
-            "y": 0,
-            "facts": [
-                {"name": "os_mon.wifi.rssi", "tags": {"adapter": "0", "type": "rssi_a"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [70, 100], "icon_path": "signal1.png"},
-                {"range": [60, 69],  "icon_path": "signal2.png"},
-                {"range": [50, 59],  "icon_path": "signal3.png"},
-                {"range": [40, 49],  "icon_path": "signal4.png"},
-                {"range": [30, 39],  "icon_path": "signal5.png"},
-                {"range": [20, 29],  "icon_path": "signal6.png"},
-                {"range": [10, 19],  "icon_path": "signal7.png"},
-                {"range": [1, 9],    "icon_path": "signal8.png"}
-            ]
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "APFPV RSSI of antenna 2",
-            "x": -205,
-            "y": 0,
-            "facts": [
-                {"name": "os_mon.wifi.rssi", "tags": {"adapter": "0", "type": "rssi_b"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [70, 100], "icon_path": "signal1.png"},
-                {"range": [60, 69],  "icon_path": "signal2.png"},
-                {"range": [50, 59],  "icon_path": "signal3.png"},
-                {"range": [40, 49],  "icon_path": "signal4.png"},
-                {"range": [30, 39],  "icon_path": "signal5.png"},
-                {"range": [20, 29],  "icon_path": "signal6.png"},
-                {"range": [10, 19],  "icon_path": "signal7.png"},
-                {"range": [1, 9],    "icon_path": "signal8.png"}
-            ]
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "RSSI of antenna 1",
-            "x": -250,
-            "y": 0,
-            "facts": [
-                {"name": "wfbcli.rx.ant_stats.rssi_avg","tags": {"ant_id": "0", "id": "video rx"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [-40, 1], "icon_path": "signal1.png"},
-                {"range": [-48, -41], "icon_path": "signal2.png"},
-                {"range": [-56, -49], "icon_path": "signal3.png"},
-                {"range": [-64, -57], "icon_path": "signal4.png"},
-                {"range": [-72, -65], "icon_path": "signal5.png"},
-                {"range": [-80, -73], "icon_path": "signal6.png"},
-                {"range": [-90, -81], "icon_path": "signal7.png"},
-                {"range": [-130, -91], "icon_path": "signal8.png"}
-            ]
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "RSSI of antenna 2",
-            "x": -205,
-            "y": 0,
-            "facts": [
-                {"name": "wfbcli.rx.ant_stats.rssi_avg","tags": {"ant_id": "1", "id": "video rx"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [-40, 1], "icon_path": "signal1.png"},
-                {"range": [-48, -41], "icon_path": "signal2.png"},
-                {"range": [-56, -49], "icon_path": "signal3.png"},
-                {"range": [-64, -57], "icon_path": "signal4.png"},
-                {"range": [-72, -65], "icon_path": "signal5.png"},
-                {"range": [-80, -73], "icon_path": "signal6.png"},
-                {"range": [-90, -81], "icon_path": "signal7.png"},
-                {"range": [-130, -91], "icon_path": "signal8.png"}
-            ]
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "RSSI of antenna 3",
-            "x": -160,
-            "y": 0,
-            "facts": [
-                {"name": "wfbcli.rx.ant_stats.rssi_avg","tags": {"ant_id": "256", "id": "video rx"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [-40, 1], "icon_path": "signal1.png"},
-                {"range": [-48, -41], "icon_path": "signal2.png"},
-                {"range": [-56, -49], "icon_path": "signal3.png"},
-                {"range": [-64, -57], "icon_path": "signal4.png"},
-                {"range": [-72, -65], "icon_path": "signal5.png"},
-                {"range": [-80, -73], "icon_path": "signal6.png"},
-                {"range": [-90, -81], "icon_path": "signal7.png"},
-                {"range": [-130, -91], "icon_path": "signal8.png"}
-            ]
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "RSSI of antenna 4",
-            "x": -115,
-            "y": 0,
-            "facts": [
-                {"name": "wfbcli.rx.ant_stats.rssi_avg","tags": {"ant_id": "257", "id": "video rx"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [-40, 1], "icon_path": "signal1.png"},
-                {"range": [-48, -41], "icon_path": "signal2.png"},
-                {"range": [-56, -49], "icon_path": "signal3.png"},
-                {"range": [-64, -57], "icon_path": "signal4.png"},
-                {"range": [-72, -65], "icon_path": "signal5.png"},
-                {"range": [-80, -73], "icon_path": "signal6.png"},
-                {"range": [-90, -81], "icon_path": "signal7.png"},
-                {"range": [-130, -91], "icon_path": "signal8.png"}
-            ]
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "RSSI of antenna 5",
-            "x": -70,
-            "y": 0,
-            "facts": [
-                {"name": "wfbcli.rx.ant_stats.rssi_avg","tags": {"ant_id": "512", "id": "video rx"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [-40, 1], "icon_path": "signal1.png"},
-                {"range": [-48, -41], "icon_path": "signal2.png"},
-                {"range": [-56, -49], "icon_path": "signal3.png"},
-                {"range": [-64, -57], "icon_path": "signal4.png"},
-                {"range": [-72, -65], "icon_path": "signal5.png"},
-                {"range": [-80, -73], "icon_path": "signal6.png"},
-                {"range": [-90, -81], "icon_path": "signal7.png"},
-                {"range": [-130, -91], "icon_path": "signal8.png"}
-            ]
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "RSSI of antenna 6",
-            "x": -25,
-            "y": 0,
-            "facts": [
-                {"name": "wfbcli.rx.ant_stats.rssi_avg","tags": {"ant_id": "513", "id": "video rx"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [-40, 1], "icon_path": "signal1.png"},
-                {"range": [-48, -41], "icon_path": "signal2.png"},
-                {"range": [-56, -49], "icon_path": "signal3.png"},
-                {"range": [-64, -57], "icon_path": "signal4.png"},
-                {"range": [-72, -65], "icon_path": "signal5.png"},
-                {"range": [-80, -73], "icon_path": "signal6.png"},
-                {"range": [-90, -81], "icon_path": "signal7.png"},
-                {"range": [-130, -91], "icon_path": "signal8.png"}
-            ]
-        },
-        {
-            "name": "Link distance",
-            "type": "IconTplTextWidget",
-            "__comment": "ar8030.distance_m from lifecycled's /api/v1/link (chip ranging, metres; stock shows it as %1m); Artosyn only",
-            "x": -250,
-            "y": 245,
-            "icon_path": "distance.png",
-            "template": "%dm",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "ar8030.distance_m"}
-            ]
-        },
-        {
-            "name": "Goggle supply voltage",
-            "type": "IconTplTextWidget",
-            "__comment": "os_sensors power entry `name: vrx` in /etc/pixelpilot.yaml (VRX Pro: SARADC ch5, stock's G-Volt; VR04: ADC ch1, the battery; SinYine F1 VRX: the INA226 bus voltage, its current reads 0 there)",
-            "x": -250,
-            "y": 185,
-            "icon_path": "head_mounted_device.png",
-            "template": "%.2fV",
-            "facts": [
-                {"name": "os_mon.power.voltage", "tags": {"sensor": "vrx"}, "convert": "x / 1000"}
-            ]
-        },
-        {
-            "name": "SoC/GPU temperature",
-            "type": "IconTplTextWidget",
-            "__comment": "os_sensors temperature thermal_zone0 (soc-thermal) / thermal_zone1 (gpu-thermal) in /etc/pixelpilot.yaml; the fan widget shares this row",
-            "x": -250,
-            "y": 215,
-            "icon_path": "device_thermostat.png",
-            "template": "%.0f°C/%.0f°C",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "os_mon.temperature", "tags": {"name": "soc-thermal"}, "convert": "x / 1000"},
-                {"name": "os_mon.temperature", "tags": {"name": "gpu-thermal"}, "convert": "x / 1000"}
-            ]
-        },
-        {
-            "name": "SoC temperature",
-            "type": "IconTplTextWidget",
-            "__comment": "Goggles with one chip temperature (VR04: os_sensors temperature `name: soc`), in place of the SoC/GPU pair",
-            "x": -250,
-            "y": 215,
-            "icon_path": "device_thermostat.png",
-            "template": "%.0f°C",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "os_mon.temperature", "tags": {"name": "soc"}, "convert": "x / 1000"}
-            ]
-        },
-        {
-            "name": "Fan speed",
-            "type": "IconTplTextWidget",
-            "__comment": "os_sensors fan `name: vrx` (PWM4 duty, driven by gs-fan) in /etc/pixelpilot.yaml; same row as the temperatures",
-            "x": -100,
-            "y": 215,
-            "icon_path": "mode_fan.png",
-            "template": "%d%%",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "os_mon.fan.duty", "tags": {"sensor": "vrx"}}
-            ]
-        },
-        {
-            "name": "WFBNG RF temperature adapter 1",
-            "type": "---IconTplTextWidget",
-            "x": -250,
-            "y": 275,
-            "icon_path": "device_thermostat.png",
-            "template": "RF %u°C / %u°C",
-            "___comment": "BoxWidget height above needs to be 255",
-            "facts": [
-                {"name": "wfbcli.rf_temperature", "tags": {"ant_id": "0"}},
-                {"name": "wfbcli.rf_temperature", "tags": {"ant_id": "256"}}
-            ]
-        },
-        {
-            "name": "APFPV WiFi RF temperature adapter 1",
-            "type": "---IconTplTextWidget",
-            "x": -250,
-            "y": 275,
-            "icon_path": "device_thermostat.png",
-            "template": "RF %i°C / %i°C",
-            "___comment": "BoxWidget height above needs to be 255",
-            "facts": [
-                {"name": "os_mon.wifi.temperature", "tags": {"adapter": "0", "rf_path": "0"}},
-                {"name": "os_mon.wifi.temperature", "tags": {"adapter": "0", "rf_path": "1"}}
-            ]
-        },
-        {
-            "name": "APFPV WiFi RF temperature adapter 2",
-            "type": "---IconTplTextWidget",
-            "x": -250,
-            "y": 305,
-            "icon_path": "device_thermostat.png",
-            "template": "RF %i°C / %i°C",
-            "___comment": "BoxWidget height above needs to be 285",
-            "facts": [
-                {"name": "os_mon.wifi.temperature", "tags": {"adapter": "1", "rf_path": "0"}},
-                {"name": "os_mon.wifi.temperature", "tags": {"adapter": "1", "rf_path": "1"}}
-            ]
-        },
-        {
-            "name": "APFPV WiFi RF temperature adapter 3",
-            "type": "---IconTplTextWidget",
-            "x": -250,
-            "y": 335,
-            "icon_path": "device_thermostat.png",
-            "template": "RF %i°C / %i°C",
-            "___comment": "BoxWidget height above needs to be 315",
-            "facts": [
-                {"name": "os_mon.wifi.temperature", "tags": {"adapter": "2", "rf_path": "0"}},
-                {"name": "os_mon.wifi.temperature", "tags": {"adapter": "2", "rf_path": "1"}}
-            ]
-        },
-        {
-            "type": "IconSelectorWidget",
-            "name": "No signal icon",
-            "x": -250,
-            "y": 0,
-            "facts": [
-                {"name": "wfbcli.rx.packets.all.total","tags": {"id": "video rx"}}
-            ],
-            "ranges_and_icons": [
-                {"range": [-1, 1], "icon_path": "no_signal.png"}
-            ]
-        },
         {
             "type": "IconSelectorWidget",
             "name": "Artosyn signal level",
             "__comment": "ar8030.signal_level: stock's 0..4 bars (video MCS, frame errors), from lifecycled's /api/v1/link; only published in Artosyn mode",
-            "x": -250,
-            "y": 0,
+            "x": "right-200",
+            "y": "center-70",
             "facts": [
                 {"name": "ar8030.signal_level"}
             ],
@@ -319,8 +24,8 @@
             "type": "TplTextWidget",
             "name": "Artosyn SNR ground / air",
             "__comment": "Receiver SNR in dB: ground (video downlink) / air (uplink) -- stock's G-SNR / S-SNR",
-            "x": -205,
-            "y": 10,
+            "x": "right-155",
+            "y": "center-60",
             "template": "SNR %.0f/%.0fdB",
             "hide_when_undefined": true,
             "facts": [
@@ -329,265 +34,41 @@
             ]
         },
         {
-            "type": "IconTplTextWidget",
-            "name": "Artosyn video MCS / bandwidth",
-            "__comment": "Video downlink: MCS (raw chip value, stock shows it minus 2) and bandwidth (MHz) of the air side's TX; with the air unit's bandwidth on auto the goggles' chip steps the bandwidth",
-            "x": -250,
-            "y": 65,
-            "icon_path": "wifi_channel.png",
-            "template": "%d MCS/%s BW",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "ar8030.tx.mcs", "tags": {"side": "air"}},
-                {"name": "ar8030.tx.bandwidth_mhz", "tags": {"side": "air"}}
-            ]
-        },
-        {
-            "type": "IconTplTextWidget",
-            "name": "Artosyn channel",
-            "__comment": "Video channel: the air side's TX channel index and frequency (ar8030.tx.*{side=air}); Artosyn only",
-            "x": -250,
-            "y": 95,
-            "icon_path": "airwave.png",
-            "template": "CH%d %dMHz",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "ar8030.tx.chan", "tags": {"side": "air"}},
-                {"name": "ar8030.tx.freq_mhz", "tags": {"side": "air"}}
-            ]
-        },
-        {
-            "name": "Video FPS and resolution",
-            "type": "VideoWidget",
-            "x": -250,
-            "y": 125,
-            "icon_path": "framerate.png",
-            "template": "%u fps | %ux%u",
-            "per_second_window_s": 2,
-            "per_second_bucket_ms": 200,
-            "facts": [
-                {
-                    "__comment": "Will be converted to per-second",
-                    "name": "video.displayed_frame"
-                },
-                {
-                    "name": "video.width"
-                },
-                {
-                    "name": "video.height"
-                }
-            ]
-        },        
-        {
             "name": "Video link throughput",
             "type": "VideoBitrateWidget",
-            "x": -250,
-            "y": 155,
+            "__comment": "Video bytes received per second, in Mbit/s (ar8030-transport-rx's frame ring: one fact per access unit)",
+            "x": "right-200",
+            "y": "center-5",
             "icon_path": "network.png",
             "template": "%f Mbps",
             "per_second_window_s": 2,
             "per_second_bucket_ms": 100,
             "facts": [
-                {
-                    "__comment": "Should be sum per-second, scaled to Megs",
-                    "name": "gstreamer.received_bytes"
-                }
+                {"name": "gstreamer.received_bytes"}
             ]
         },
         {
-            "name": "Video codec",
-            "type": "IconSelectorWidget",
-            "x": -80,
-            "y": 125,
+            "type": "IconTplTextWidget",
+            "name": "Latency total",
+            "__comment": "sensor capture to scan-out start of this frame, from ar8030-transport-rx's timing SEI; hidden while no SEI arrives",
+            "x": "right-200",
+            "y": "center+25",
+            "icon_path": "timer.png",
+            "template": "%.0f ms",
+            "hide_when_undefined": true,
             "facts": [
-                { "name": "video.codec_id" }
-            ],
-            "ranges_and_icons": [
-                { "range": [0, 0], "icon_path": "h264.png" },
-                { "range": [1, 1], "icon_path": "h265.png" }
+                {"name": "video.latency.capture_to_display_ms"}
             ]
         },
         {
             "name": "DVR status",
             "type": "DvrStatusWidget",
-            "x": -250,
-            "y": 275,
+            "x": "right-200",
+            "y": "center+55",
             "icon_path": "sdcard-white.png",
             "text": "Recording",
             "facts": [
                 {"name": "dvr.recording"}
-            ]
-        },
-        {
-            "name": "Latency background",
-            "type": "BoxWidget",
-            "__comment": "Per-frame timing from ar8030-transport-rx's timing SEI. Its rows hide while no SEI arrives (non-Artosyn links); the box itself is always drawn.",
-            "x": -270,
-            "y": 295,
-            "width": 270,
-            "height": 225,
-            "color": {
-                "r": 0.0,
-                "g": 0.0,
-                "b": 0.0,
-                "alpha": 0.4
-            },
-            "facts": []
-        },
-        {
-            "name": "Latency total",
-            "type": "TplTextWidget",
-            "__comment": "sensor capture to scan-out start: this frame / worst frame of the last second",
-            "x": -250,
-            "y": 300,
-            "template": "LAT %.0f ms max %.0f",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.latency.capture_to_display_ms"},
-                {"name": "video.latency.capture_to_display_max_ms"}
-            ]
-        },
-        {
-            "name": "Latency air",
-            "type": "TplTextWidget",
-            "__comment": "capture -> frame reassembled on the ground",
-            "x": -250,
-            "y": 330,
-            "template": "air %.1f ms",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.latency.air_ms"}
-            ]
-        },
-        {
-            "name": "Latency air split",
-            "type": "TplTextWidget",
-            "x": -250,
-            "y": 360,
-            "template": " enc %.1f link %.1f",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.latency.encode_ms"},
-                {"name": "video.latency.link_ms"}
-            ]
-        },
-        {
-            "name": "Latency ground",
-            "type": "TplTextWidget",
-            "__comment": "reassembled -> scan-out, all on the goggle clock",
-            "x": -250,
-            "y": 390,
-            "template": "gnd %.1f ms",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.latency.ground_ms"}
-            ]
-        },
-        {
-            "name": "Latency ground split",
-            "type": "TplTextWidget",
-            "x": -250,
-            "y": 420,
-            "template": " pipe %.1f dec %.1f",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.latency.pipeline_ms"},
-                {"name": "video.latency.decode_ms"}
-            ]
-        },
-        {
-            "name": "Latency display",
-            "type": "TplTextWidget",
-            "x": -250,
-            "y": 450,
-            "template": " disp %.1f ms",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.latency.display_ms"}
-            ]
-        },
-        {
-            "name": "Latency sync",
-            "type": "TplTextWidget",
-            "__comment": "air/ground split bound from the clock sync; frames that never reached rx whole",
-            "x": -250,
-            "y": 480,
-            "template": "sync +-%.1f lost %u",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.latency.sync_uncertainty_ms"},
-                {"name": "video.frames_lost"}
-            ]
-        },
-        {
-            "name": "Sync background",
-            "type": "BoxWidget",
-            "__comment": "pixelpilot --vsync-lock: the HDMI refresh phase locked to the video. Hidden while pixelpilot runs without it (front buffer).",
-            "x": -270,
-            "y": 530,
-            "width": 270,
-            "height": 135,
-            "color": {
-                "r": 0.0,
-                "g": 0.0,
-                "b": 0.0,
-                "alpha": 0.4
-            },
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.sync.state"}
-            ]
-        },
-        {
-            "name": "Sync state",
-            "type": "TplTextWidget",
-            "__comment": "locked / locking / hold (frames coming in unevenly: newest frames, the lock kept) / free (video rate not lockable) / idle, and the refresh rate trim",
-            "x": -250,
-            "y": 535,
-            "template": "SYNC %s %d ppm",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.sync.state"},
-                {"name": "video.sync.ppm"}
-            ]
-        },
-        {
-            "name": "Sync phase",
-            "type": "TplTextWidget",
-            "__comment": "phase error; the median frame's wait from decoded to its vblank",
-            "x": -250,
-            "y": 565,
-            "template": " err %.1f wait %.1f ms",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.sync.error_ms"},
-                {"name": "video.sync.wait_ms"}
-            ]
-        },
-        {
-            "name": "Sync margin",
-            "type": "TplTextWidget",
-            "__comment": "late frames' lag behind the median; commit lead before the vblank",
-            "x": -250,
-            "y": 595,
-            "template": " margin %.1f lead %.1f",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.sync.margin_ms"},
-                {"name": "video.sync.lead_ms"}
-            ]
-        },
-        {
-            "name": "Sync drops",
-            "type": "TplTextWidget",
-            "__comment": "per second over 10 s: frames late for their vblank, commits that missed it",
-            "x": -250,
-            "y": 625,
-            "template": " drop %.1f miss %.1f /s",
-            "hide_when_undefined": true,
-            "facts": [
-                {"name": "video.sync.drops_per_s"},
-                {"name": "video.sync.misses_per_s"}
             ]
         },
         {

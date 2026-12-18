@@ -534,10 +534,12 @@ if [ -f /media/dvr/pixelpilot.yaml ]; then
 else
     collect_file "/etc/pixelpilot.yaml" "configs/pixelpilot.yaml"
 fi
-if [ -f /media/dvr/osd.json ]; then
-    collect_file "/media/dvr/osd.json" "configs/pixelpilot_osd.json"
-else
-    collect_file "/etc/pixelpilot/osd.json" "configs/pixelpilot_osd.json"
+osd_dir=/etc/pixelpilot
+[ -f /media/dvr/osd.json ] && osd_dir=/media/dvr
+collect_file "$osd_dir/osd.json" "configs/pixelpilot_osd.json"
+# The layout developer mode shows (PixelPilot: next to osd.json), where there is one
+if [ -f "$osd_dir/osd-developer.json" ]; then
+    collect_file "$osd_dir/osd-developer.json" "configs/pixelpilot_osd-developer.json"
 fi
 
 # 10. PACKAGE INFORMATION

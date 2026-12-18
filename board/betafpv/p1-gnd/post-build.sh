@@ -78,13 +78,17 @@ grep -q '^PIXELPILOT_DVR_MODE="raw"' etc/default/pixelpilot &&
 # surface is disabled the way this config disables a widget: --- in front of
 # its type. The widget draws a fixed 53x20 grid in the font osd.json names
 # (Betaflight HD); msposd's --matrix 11, font detection and --subtitle
-# recording are gone.
-[ ! -f etc/pixelpilot/osd.json ] ||
-	sed -i -e 's/"type": "---MspDisplayPortWidget"/"type": "MspDisplayPortWidget"/' \
-		-e 's/"type": "ExternalSurfaceWidget"/"type": "---ExternalSurfaceWidget"/' etc/pixelpilot/osd.json
-grep -q '"type": "MspDisplayPortWidget"' etc/pixelpilot/osd.json &&
-	grep -q '"type": "---ExternalSurfaceWidget"' etc/pixelpilot/osd.json ||
-	{ echo "post-build: etc/pixelpilot/osd.json does not use the built-in MSP renderer"; exit 1; }
+# recording are gone. Both layouts: the default and the one developer mode
+# shows (board/common/artosyn-osd).
+for osd in etc/pixelpilot/osd.json etc/pixelpilot/osd-developer.json; do
+	# osd-developer.json is optional; a missing osd.json fails the grep below
+	[ -f "$osd" ] || [ "$osd" = etc/pixelpilot/osd.json ] || continue
+	[ ! -f "$osd" ] || sed -i -e 's/"type": "---MspDisplayPortWidget"/"type": "MspDisplayPortWidget"/' \
+		-e 's/"type": "ExternalSurfaceWidget"/"type": "---ExternalSurfaceWidget"/' "$osd"
+	grep -q '"type": "MspDisplayPortWidget"' "$osd" &&
+		grep -q '"type": "---ExternalSurfaceWidget"' "$osd" ||
+		{ echo "post-build: $osd does not use the built-in MSP renderer"; exit 1; }
+done
 [ ! -f etc/default/msposd ] || sed -i 's/^MSPOSD_ENABLED=.*/MSPOSD_ENABLED=false/' etc/default/msposd
 grep -q '^MSPOSD_ENABLED=false' etc/default/msposd ||
 	{ echo "post-build: msposd is not disabled in etc/default/msposd"; exit 1; }
