@@ -33,6 +33,9 @@ mkdir -p "$CACHE_DIR"
 # Called after the current value has been printed.
 #   emit_values "1\n20\n25\n30"        – static list / range
 #   emit_values_cmd <command> [args]   – dynamic values from a command
+# A dropdown option may carry a tip after \x1f: the menu shows it in a small card
+# beside the option while it is selected in the list (write % as %%):
+#   emit_values "raw\nboth\x1fNeeds a fast SD card"
 emit_values()     { printf '\x1e'"$1"; }
 emit_values_cmd() { printf '\x1e'; "$@"; }
 
@@ -466,15 +469,18 @@ waybeam_video_sizes() {
 }
 
 # video0.resilience choices: the presets the air's encoder runs, as waybeam's
-# /api/v1/capabilities lists them. The AR9311 has no SVC-T, so no rally, range
-# or fpv; before waybeam 0.98 its /set took fpv anyway, saved it, and waybeam
-# then refused its own config on every start. With intra refresh it sends no
-# periodic IDR, so sprint and patrol would run as racing and endurance. That
-# waybeam lists nothing, so the AR9311 list is spelled out here for it.
+# /api/v1/capabilities lists them, each with what it does on that air unit as
+# its tip (ui.optionTips, waybeam 0.115+; older ones list only the names). The
+# AR9311 has no SVC-T, so no rally, range or fpv; before waybeam 0.98 its /set
+# took fpv anyway, saved it, and waybeam then refused its own config on every
+# start. With intra refresh it sends no periodic IDR, so sprint and patrol
+# would run as racing and endurance. That waybeam lists nothing, so the AR9311
+# list is spelled out here for it.
 waybeam_resilience_presets() {
     local opts
     opts=$(curl -s -m "$WAYBEAM_TIMEOUT" "http://$REMOTE_IP/api/v1/capabilities" 2>/dev/null \
-        | jq -r '.data.fields["video0.resilience"].ui.options // empty | join("\n")' 2>/dev/null)
+        | jq -r '.data.fields["video0.resilience"].ui | (.optionTips // {}) as $t
+            | .options // empty | map(if $t[.] then . + "\u001f" + $t[.] else . end) | join("\n")' 2>/dev/null)
     if [ -n "$opts" ]; then
         printf '%s' "$opts"
     elif [ "$(waybeam_backend)" = "ar9311" ]; then
@@ -610,20 +616,12 @@ set_lifecycled_channel() {
 }
 
 # Frame structure: the air unit's (AP's) BB_SET_FRAME_CHANGE mode, persisted
-# by its lifecycled and re-applied after every connect/relink. Shown as
-# "<mode> (<what it does>)"; the set takes the first word. Empty when the
-# air's lifecycled predates /api/v1/frame-change.
-frame_change_label() {
-    case "$1" in
-        1) echo "1 (most throughput)" ;;
-        2) echo "2 (low latency)" ;;
-        0) echo "0 (chip default)" ;;
-    esac
-}
-
+# by its lifecycled and re-applied after every connect/relink. Shown as the
+# mode number, what it does is the option's tip; the set takes the first word.
+# Empty when the air's lifecycled predates /api/v1/frame-change.
 get_lifecycled_frame_change() {
-    frame_change_label "$(curl -s -m "$LIFECYCLED_TIMEOUT" "$(lifecycled_url "$1")/api/v1/frame-change" 2>/dev/null |
-        jq -r '.frame_change // empty' 2>/dev/null)"
+    curl -s -m "$LIFECYCLED_TIMEOUT" "$(lifecycled_url "$1")/api/v1/frame-change" 2>/dev/null |
+        jq -r '.frame_change // empty' 2>/dev/null
 }
 
 set_lifecycled_frame_change() {
@@ -1315,7 +1313,9 @@ case "$@" in
         ;;
     "get air artosyn frame_change")
         get_lifecycled_frame_change air
-        emit_values "1 (most throughput)\n2 (low latency)\n0 (chip default)"
+        # Bench Ascent Lite + VRX Pro 11-12: mode 2 ~15 % less capacity, the latency
+        # target ~8 ms lower; mode 0 below mode 2 on both
+        emit_values "1\x1fLong radio cycle (8 ms): the most video bitrate\n2\x1fShort radio cycle (4.7 ms): ~8 ms less latency, ~15%% less bitrate\n0\x1fThe chip's own cycle (5.6 ms): less bitrate and more latency than 2"
         ;;
     "get air artosyn standby")
         get_lifecycled_standby air
@@ -1510,6 +1510,12 @@ case "$@" in
         echo $PIXELPILOT_VIDEO_SCALE
         emit_values "0.5 1.0"
         ;;
+    "get gs system osd_size")
+        # PixelPilot's own OSD, scaled as a whole (--osd-size); medium when unset
+        . /etc/default/pixelpilot
+        echo ${PIXELPILOT_OSD_SIZE:-medium}
+        emit_values "small\nmedium\nlarge"
+        ;;
     "get gs system vsync_smoothness")
         # PixelPilot's VsyncLock::kDefaultSmoothness when unset
         . /etc/default/pixelpilot
@@ -1555,7 +1561,10 @@ case "$@" in
     "get gs system dvr_mode")
         . /etc/default/pixelpilot
         echo $PIXELPILOT_DVR_MODE
-        emit_values "raw\nreencode\nboth"
+        # The re-encode tip follows Record OSD in DVR (on by default on the
+        # Artosyn goggles only)
+        osd="with the OSD"; [ -z "$PIXELPILOT_DVR_OSD" ] && osd="without the OSD"
+        emit_values "raw\x1fThe video exactly as the drone sends it: best quality, no OSD.\nreencode\x1fThe goggles' picture, $osd, encoded again: a little softer than raw.\nboth\x1fRecords both files at once (_raw and _reenc). Needs a fast card: at least V30."
         ;;
     "get gs system dvr_max_size")
         . /etc/default/pixelpilot
@@ -1724,12 +1733,15 @@ EOF
         if builtin_msp_osd; then
             # msposd stays off here: it would take UDP 14551 from the widget (S98 starts
             # first). PixelPilot reads osd.json when it starts, so this applies from the
-            # next start, like the resolution.
-            if [ "$5" = "off" ]; then
-                sed -i 's/"type": "MspDisplayPortWidget"/"type": "---MspDisplayPortWidget"/' /etc/pixelpilot/osd.json
-            else
-                sed -i 's/"type": "---MspDisplayPortWidget"/"type": "MspDisplayPortWidget"/' /etc/pixelpilot/osd.json
-            fi
+            # next start, like the resolution. Both layouts, the developer one too.
+            for f in /etc/pixelpilot/osd.json /etc/pixelpilot/osd-developer.json; do
+                [ -f "$f" ] || continue
+                if [ "$5" = "off" ]; then
+                    sed -i 's/"type": "MspDisplayPortWidget"/"type": "---MspDisplayPortWidget"/' "$f"
+                else
+                    sed -i 's/"type": "---MspDisplayPortWidget"/"type": "MspDisplayPortWidget"/' "$f"
+                fi
+            done
         elif [ "$5" = "off" ]; then
             /etc/init.d/S98msposd stop
             sed -i 's/MSPOSD_ENABLED.*/MSPOSD_ENABLED=false/' /etc/default/msposd
@@ -1745,6 +1757,15 @@ EOF
     "set gs system video_scale"*)
         sed -i "s/^PIXELPILOT_VIDEO_SCALE=.*/PIXELPILOT_VIDEO_SCALE=$5/" /etc/default/pixelpilot
         ;;
+    "set gs system osd_size"*)
+        # PixelPilot applies it live; this keeps it for the next start (older
+        # copies of the file have no such line: append it)
+        if grep -q '^PIXELPILOT_OSD_SIZE=' /etc/default/pixelpilot; then
+            sed -i "s/^PIXELPILOT_OSD_SIZE=.*/PIXELPILOT_OSD_SIZE=$5/" /etc/default/pixelpilot
+        else
+            echo "PIXELPILOT_OSD_SIZE=$5" >> /etc/default/pixelpilot
+        fi
+        ;;
     "set gs system vsync_smoothness"*)
         # PixelPilot applies it live; this keeps it for the next start (older
         # copies of the file have no such line: append it)
@@ -1758,7 +1779,9 @@ EOF
         # The menu's developer mode (Enter 7x on System -> Version turns it on,
         # System -> Developer Mode off): PixelPilot applies it at once, this
         # keeps it for the next start (pixelpilot.sh passes --developer while
-        # PIXELPILOT_DEVELOPER is set). Its current state PixelPilot knows itself.
+        # PIXELPILOT_DEVELOPER is set). PixelPilot also switches to the developer
+        # OSD layout osd-developer.json next to osd.json, where there is one.
+        # Its current state PixelPilot knows itself.
         v=""
         [ "$5" = "on" ] && v=1
         if grep -q '^PIXELPILOT_DEVELOPER=' /etc/default/pixelpilot; then

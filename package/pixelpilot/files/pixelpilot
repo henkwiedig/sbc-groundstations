@@ -19,9 +19,15 @@ PIXELPILOT_VSYNC_LOCK=""
 # applies it at once. pixelpilot.sh passes it (not PIXELPILOT_ARGS, so older
 # gsmenu-edited copies of this file get it too).
 #PIXELPILOT_VSYNC_SMOOTHNESS=4
+# Size of PixelPilot's own OSD (osd.json), text, icons and spacing scaled
+# together: small, medium (unset) or large. GS -> System -> Display -> OSD Size
+# sets it and applies it at once; pixelpilot.sh passes it, same reason.
+#PIXELPILOT_OSD_SIZE=medium
 # Developer mode: the menu also shows the developer-only settings (e.g. the DVR
-# re-encoder's). Set ("1") = pixelpilot.sh passes --developer. Enter 7 times on
-# GS -> System -> Version switches it on, System -> Developer Mode off again.
+# re-encoder's) and PixelPilot shows the developer OSD layout osd-developer.json
+# next to osd.json, where there is one. Set ("1") = pixelpilot.sh passes
+# --developer. Enter 7 times on GS -> System -> Version switches it on,
+# System -> Developer Mode off again; both at once.
 #PIXELPILOT_DEVELOPER="1"
 PIXELPILOT_DVR_CODEC="h265"
 PIXELPILOT_DVR_BITRATE="50000"

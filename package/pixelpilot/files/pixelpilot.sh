@@ -12,10 +12,15 @@ do
   # The menu's Smoothness level (gsmenu.sh), same reason.
   SMOOTHNESS=""
   [ -n "$PIXELPILOT_VSYNC_SMOOTHNESS" ] && SMOOTHNESS="--vsync-lock-smoothness $PIXELPILOT_VSYNC_SMOOTHNESS"
-  # The menu's developer mode (gsmenu.sh), same reason.
+  # The menu's OSD Size (gsmenu.sh), same reason.
+  OSD_SIZE=""
+  [ -n "$PIXELPILOT_OSD_SIZE" ] && OSD_SIZE="--osd-size $PIXELPILOT_OSD_SIZE"
+  # The menu's developer mode (gsmenu.sh), same reason. PixelPilot then also
+  # shows the developer OSD layout osd-developer.json next to the --osd-config
+  # osd.json, where there is one (Artosyn goggles: board/common/artosyn-osd).
   DEVELOPER=""
   [ -n "$PIXELPILOT_DEVELOPER" ] && DEVELOPER="--developer"
-  /usr/bin/pixelpilot $PIXELPILOT_ARGS $FRAME_SHM $SMOOTHNESS $DEVELOPER "$@"
+  /usr/bin/pixelpilot $PIXELPILOT_ARGS $FRAME_SHM $SMOOTHNESS $OSD_SIZE $DEVELOPER "$@"
   rc=$?
   if [ $rc = 2 -o $rc = 143 -o $rc = 137 ]
   then
