@@ -22,5 +22,5 @@ config BR2_PACKAGE_ARTLYNK_VR04_VENDOR_FIRMWARE
 	  ARTLYNK_VR04_VENDOR_IMG / ASCENT_L_GND_IMG, else
 	  cache/vendor-images/ (the pinned releases, fetched from Google
 	  Drive when missing, else the newest there). See extract.py for
-	  host prerequisites. Missing pieces are skipped with a warning,
-	  never a build failure.
+	  host prerequisites. A missing stock image or blob fails the
+	  build (no ascent_gnd.img = no link).
