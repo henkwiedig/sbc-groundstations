@@ -1,0 +1,10 @@
+# USB network, CDC Ethernet, for macOS, Linux and Android
+# (/usr/sbin/gadget). usb0 and usb1 share the address; only the one in the
+# USB configuration the host chose has carrier, and
+# ignore_routes_with_linkdown keeps the kernel off the other one's route.
+iface usb1 inet static
+    address 192.168.3.100
+    netmask 255.255.255.0
+    pre-up echo 1 > /proc/sys/net/ipv4/conf/usb1/ignore_routes_with_linkdown
+    post-up udhcpd -S /etc/udhcpd_usb1.conf
+    pre-down kill $(cat /var/run/udhcpd.usb1.pid) 2>/dev/null; rm -f /var/run/udhcpd.usb1.pid

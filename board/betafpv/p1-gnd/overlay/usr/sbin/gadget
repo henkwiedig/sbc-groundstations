@@ -1,13 +1,31 @@
 #!/bin/sh
 #
 # USB gadget of the P1 ground units (replaces board/common/overlay/usr/sbin/gadget,
-# which drives the Rockchip dwc3): RNDIS + ACM on the AR9311's dwc2. The USB
-# port is the unit's only wired network, so `gadget init` always composes it.
-# The product string is DEVICE_NAME of /etc/default/p1-gnd.
+# which drives the Rockchip dwc3): a network adapter + ACM on the AR9311's
+# dwc2. The USB port is the unit's only wired network, so `gadget init`
+# always composes it. The product string is DEVICE_NAME of /etc/default/p1-gnd.
 #
-# RNDIS rather than NCM: Windows binds it driverless given the Microsoft OS
-# descriptors below. 1d6b:0104 and 192.168.3.100/24 (stock's own address) on
-# usb0, a DHCP server for the host; ttyGS0 gets a getty.
+# Two USB configurations, one network function each, so that every host finds
+# one it has a driver for; the serial port is in both:
+#   1  RNDIS + ACM  Windows takes configuration 1 and binds its built-in RNDIS
+#                   driver, given the Microsoft OS descriptors below.
+#   2  ECM + ACM    Linux, Android and macOS skip a first RNDIS configuration
+#                   when there is another (Linux: usb/core/generic.c) and take
+#                   this one. Android's kernel has no RNDIS host driver, macOS
+#                   none at all.
+# RNDIS is usb0, ECM usb1; only the one in the configuration the host chose
+# ever gets carrier. Both carry 192.168.3.100/24 (stock's own address) with
+# ignore_routes_with_linkdown, so the kernel routes over the live one, and
+# each has its own DHCP server (/etc/network/interfaces.d/usb0, usb1). It
+# hands out no router, but a host route to the goggles (options 121/249): a
+# computer with the air unit plugged in as well (192.168.3.104, the same /24)
+# then still sends 192.168.3.100 down this cable.
+#
+# The ECM function's host-side MAC has the locally-administered bit clear:
+# Android takes a wired interface only if it is named eth<n>, and Linux names
+# a CDC Ethernet link usb<n> when that bit is set. The prefix 48:6f:73:74
+# ("Host") is not assigned to anyone in the IEEE list. 1d6b:0104; ttyGS0
+# gets a getty.
 #
 #   gadget init|up    compose and bind
 #   gadget down       unbind and remove
@@ -17,6 +35,7 @@ DEVICE_NAME="BetaFPV VR04"
 [ -r /etc/default/p1-gnd ] && . /etc/default/p1-gnd
 DEV_MAC=02:1a:11:00:01:01
 HOST_MAC=02:1a:11:00:01:02
+ECM_HOST_MAC=48:6f:73:74:01:02
 
 up() {
 	grep -q "/sys/kernel/config configfs" /proc/mounts || mount -t configfs none /sys/kernel/config
@@ -38,9 +57,14 @@ up() {
 	echo "$DEVICE_NAME" > $G/strings/0x409/product
 	hostname -s > $G/strings/0x409/serialnumber
 
+	# Configuration 1 first: the order of the mkdirs is the order of the
+	# configuration descriptors, and Windows takes the first.
 	mkdir -p $G/configs/c.1/strings/0x409
 	echo "RNDIS + ACM" > $G/configs/c.1/strings/0x409/configuration
 	echo 250 > $G/configs/c.1/MaxPower
+	mkdir -p $G/configs/c.2/strings/0x409
+	echo "ECM + ACM" > $G/configs/c.2/strings/0x409/configuration
+	echo 250 > $G/configs/c.2/MaxPower
 
 	mkdir -p $G/functions/rndis.usb0
 	echo $DEV_MAC > $G/functions/rndis.usb0/dev_addr
@@ -54,10 +78,15 @@ up() {
 		echo RNDIS > $G/functions/rndis.usb0/os_desc/interface.rndis/compatible_id
 		echo 5162001 > $G/functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id
 	fi
+	mkdir -p $G/functions/ecm.usb1
+	echo $DEV_MAC > $G/functions/ecm.usb1/dev_addr
+	echo $ECM_HOST_MAC > $G/functions/ecm.usb1/host_addr
 	mkdir -p $G/functions/acm.gs0
 
 	ln -s $G/functions/rndis.usb0 $G/configs/c.1/
 	ln -s $G/functions/acm.gs0 $G/configs/c.1/
+	ln -s $G/functions/ecm.usb1 $G/configs/c.2/
+	ln -s $G/functions/acm.gs0 $G/configs/c.2/
 	[ -d $G/os_desc ] && ln -s $G/configs/c.1 $G/os_desc/
 
 	ls /sys/class/udc > $G/UDC || { echo "gadget: no UDC"; return 1; }
@@ -65,16 +94,21 @@ up() {
 	grep -q '^ttyGS0' /etc/inittab || echo 'ttyGS0::respawn:/sbin/getty -L ttyGS0 115200 vt100' >> /etc/inittab
 	kill -HUP 1
 	ifup usb0
+	ifup usb1
 }
 
 down() {
 	[ -d $G ] || return 0
+	ifdown usb1
 	ifdown usb0
 	sed -i '/^ttyGS0/d' /etc/inittab
 	kill -HUP 1
 	echo "" > $G/UDC
-	rm -f $G/os_desc/c.1 $G/configs/c.1/rndis.usb0 $G/configs/c.1/acm.gs0
-	rmdir $G/configs/c.1/strings/0x409 $G/configs/c.1 $G/functions/rndis.usb0 $G/functions/acm.gs0 \
+	rm -f $G/os_desc/c.1 $G/configs/c.1/rndis.usb0 $G/configs/c.1/acm.gs0 \
+		$G/configs/c.2/ecm.usb1 $G/configs/c.2/acm.gs0
+	rmdir $G/configs/c.2/strings/0x409 $G/configs/c.2 \
+		$G/configs/c.1/strings/0x409 $G/configs/c.1 \
+		$G/functions/ecm.usb1 $G/functions/rndis.usb0 $G/functions/acm.gs0 \
 		$G/strings/0x409 $G
 }
 

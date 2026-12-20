@@ -55,7 +55,7 @@ to stock from the SD card.
   product P1_GND_VRX, display modules, no backlight), update screens
   ("receiver"), `/usr/sbin/p1-vrx-diag`
 - `host/80-betafpv-p1-vrx.rules`: names the USB network `vrx-gnd0` on a
-  Linux host
+  Linux host (the address and the route to .100 come by DHCP)
 
 Build: `DEFCONFIG=betafpv_p1_vrx_defconfig ./build.sh` -> in
 `output/betafpv_p1_vrx_defconfig/images/`:
@@ -69,7 +69,7 @@ console from the chip's mask-ROM USB download (`../p1-gnd/scripts/vr04-usbboot.p
 ram --images output/betafpv_p1_vrx_defconfig/images`: SPI-NAND CLK to ground
 at power-on, USB to the host; never tried on a VRX or a VR04). The stock blobs
 it sends are the VR04 2.1.3 ones; stock VRX 2.0.8 has the same SPL code and
-DDR firmware. `host/80-betafpv-p1-vrx.rules` gives the host its route to
+DDR firmware. The VRX's DHCP server gives the host its address and route to
 192.168.3.100 for the SSH wait.
 
 ## The display chain
@@ -151,8 +151,9 @@ probe (PixelPilot restart).
    - LED: slow green blink = searching for the air unit, solid green =
      connected (pairing as on the VR04: bind button or
      `curl -X POST http://192.168.3.100:8899/api/v1/pair`)
-   - USB to a PC: a network device "BetaFPV P1 HD VRX" (RNDIS, Windows binds
-     it without a driver), the PC gets an address by DHCP, the VRX is
+   - USB to a PC: a network device "BetaFPV P1 HD VRX" (RNDIS for Windows,
+     which binds it without a driver; CDC Ethernet for macOS, Linux and
+     Android), the PC gets an address by DHCP, the VRX is
      **192.168.3.100**, `ssh root@192.168.3.100`, password `12345`
 
 ## When there is no picture

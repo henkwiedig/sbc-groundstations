@@ -118,7 +118,7 @@ tried on a unit. Not tried yet: the RAM boot, the fan.
   calibration; it replaces the one artlynk-vr04-vendor-firmware makes with
   the VR04's)
 - `host/80-sinyine-f1-vrx.rules`: names the USB network `vrx-gnd0` on a Linux
-  host
+  host (the address and the route to .100 come by DHCP)
 
 PixelPilot needs the per-key `device` of its ADC ladder reader and the
 `name`/optional `hwmon_id` of an `ina226` power entry: its artosyn branch,
@@ -176,5 +176,5 @@ boot).
    a VRX image: product 0.17.11-00, `adc1-keys` in its dtb), or
    `sysupgrade --image=SinYine_F1_VRX_20260914_V1.0.0.bin`.
 
-Without a picture the unit is still on USB: RNDIS + console, 192.168.3.100,
-`ssh root@192.168.3.100`.
+Without a picture the unit is still on USB: network (DHCP) + console,
+192.168.3.100, `ssh root@192.168.3.100`.

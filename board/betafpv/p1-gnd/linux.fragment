@@ -22,6 +22,10 @@ CONFIG_RD_GZIP=y
 # usr/sbin/gadget composes RNDIS (Windows binds it driverless) + ACM;
 # trim.config turns RNDIS back off after artosyn.config enables it.
 CONFIG_USB_CONFIGFS_RNDIS=y
+# ... and, as a second USB configuration for every host without an RNDIS
+# driver (macOS, Android; Linux takes it too), CDC Ethernet + ACM. The ml
+# defconfig has it already; stated here so a later trim can't drop it.
+CONFIG_USB_CONFIGFS_ECM=y
 
 # /media automount of the SD card (autofs, auto-dvr.sh); FAT as modules,
 # exFAT is built in by the exfat fragment
