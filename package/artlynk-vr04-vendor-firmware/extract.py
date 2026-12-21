@@ -232,6 +232,12 @@ def make_gnd_config(out, ascent_cfg):
     bw = cfg["baseband"]["basic"]["dev"]["mcs"]["slot"].get("bw_auto")
     if bw is not None:
         bw["threshold"] = {"low": 3, "high": 6}
+    # Open8030 only (ar8030-lifecycled --write-open8030-cfg carries it into
+    # open8030.json): its errored-frame rule off, as stock runs. The rule
+    # (leave a row losing > 2 of 256 frames, barred 10-80 s) held the video
+    # at MCS 8 where stock runs 10-12 (whoop flights 2026-12-21: 9.2 Mbit/s
+    # median with it, 14.1 without, stock 13.9, no more frames lost).
+    cfg["baseband"]["basic"]["dev"]["mcs"]["slot"]["open8030"] = {"error_rule": {"enable": False}}
     (out / "vr04_gnd.json").write_text(json.dumps(cfg, indent=1))
 
 
