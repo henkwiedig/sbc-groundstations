@@ -11,7 +11,7 @@ config BR2_PACKAGE_OPEN8030_FIRMWARE
 
 config BR2_PACKAGE_OPEN8030_FIRMWARE_PROFILE
 	string "board profile"
-	default "betafpv-p1-goggle"
+	default "betafpv-p1-gnd"
 	depends on BR2_PACKAGE_OPEN8030_FIRMWARE
 	help
 	  files/<profile>.img is installed.
