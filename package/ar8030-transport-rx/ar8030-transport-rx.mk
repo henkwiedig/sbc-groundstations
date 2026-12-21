@@ -17,7 +17,7 @@
 # ar8030-transport's open8030 branch (lifecycled --firmware open8030 and
 # --write-open8030-cfg, artosyn_drv net_datagram): not pushed yet, build with
 # AR8030_TRANSPORT_RX_OVERRIDE_SRCDIR until it is.
-AR8030_TRANSPORT_RX_VERSION = f039e3262b07521d72ef22de602eedb2a36578cd
+AR8030_TRANSPORT_RX_VERSION = b68e34fa5c38aa62ed5c18d212b01f9da65c1402
 AR8030_TRANSPORT_RX_SITE = https://github.com/henkwiedig/ar8030-transport.git
 AR8030_TRANSPORT_RX_SITE_METHOD = git
 AR8030_TRANSPORT_RX_LICENSE = MIT
