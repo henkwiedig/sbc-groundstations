@@ -41,6 +41,16 @@
 # costs the rest), so an 11 MB image takes ~45 s; MCS 8 took raw TCP from
 # 3.1 to 4.2 Mbit/s on the bench. The air reverts on its own after
 # OTA_BOOST_SECS should this script die.
+#
+# Under the Open8030 radio firmware (S97ar8030 writes which one runs to
+# /run/ar8030.firmware) the frame structure is this ground's to change: the
+# air refuses BB_SET_FRAME_CHANGE (-7), and with it BOOST_ON's && skipped
+# the MCS step. There this ground sets frame change 0 itself and the air
+# only its MCS range, MCS 1-5 (it receives uplink packets into 4 KiB
+# buffers: no MCS 8), and after the copy this ground goes back to
+# lifecycled's saved mode (FRAME_SAVED, which it also sends on the relink
+# after the reboot). 20 MHz, frame change 0, MCS 5: raw TCP ~375 KB/s on
+# the bench (12-23).
 
 AIR=${AIR_IP:-192.168.100.1}
 AIR_SSH_PASS=${AIR_SSH_PASS:-12345}
@@ -59,11 +69,19 @@ BOOST_MCS8="ar8030-linkctl frame-change 0 && ar8030-linkctl mcs-table 2 8 && ar8
 BOOST_MCS8_IF='^user 8: .* rx\{[^}]*bandwidth=(10|20|40)M'
 BOOST_OFF="ar8030-linkctl mcs-range 1 2; ar8030-linkctl frame-change 1"
 BOOST_PID=/tmp/p1-ota-boost.pid
+O8030=
+if [ "$(cat /run/ar8030.firmware 2>/dev/null)" = open8030 ]; then
+	O8030=1
+	BOOST_ON="ar8030-linkctl mcs-range 1 5"
+	BOOST_OFF="ar8030-linkctl mcs-range 1 2"
+fi
+FRAME_SAVED=/lib/firmware/ar8030/ar8030.frame_change
 # The uplink back at the chip config's bandwidth before the air reboots: a
 # ground chip moved off it goes back by itself 10 s after the link is lost,
 # but with the wider bandwidth's LDPC code length, and its logins then never
-# decode at the air. If the link is gone when the copy is over (and does not
-# come back within UPLINK_WAIT_S), this ground's radio restarts instead.
+# decode at the air (stock; Open8030 goes back properly on both ends). If
+# the link is gone when the copy is over (and does not come back within
+# UPLINK_WAIT_S), this ground's radio restarts instead.
 UPLINK_WIDE=20
 UPLINK_NORMAL=2.5
 UPLINK_WAIT_S=15
@@ -175,10 +193,12 @@ air_slot() {
 
 boosted=
 widened=
+frame_back=
 air_rm=
 cleanup() {
 	[ -n "$boosted" ] && boost_off
 	uplink_normal
+	frame_restore
 	[ -n "$air_rm" ] && air "rm -rf $D" >/dev/null 2>&1
 }
 trap cleanup EXIT
@@ -197,9 +217,24 @@ uplink_normal() {
 	[ -n "$widened" ] || return 0
 	widened=
 	ar8030-linkctl bandwidth $UPLINK_NORMAL -w $UPLINK_WAIT_S >/dev/null 2>&1 && return 0
+	# Open8030 takes one of this ground's link commands at a time (-16 while
+	# another, e.g. lifecycled's frame change, is out): once more.
+	[ -n "$O8030" ] && sleep 1 &&
+		ar8030-linkctl bandwidth $UPLINK_NORMAL -w $UPLINK_WAIT_S >/dev/null 2>&1 && return 0
 	echo "p1-ota: the link is gone with the uplink at $UPLINK_WIDE MHz: restarting this ground's radio" >&2
 	/etc/init.d/S97ar8030 restart >/dev/null 2>&1
 	/etc/init.d/S98ar8030-transport-rx restart >/dev/null 2>&1
+}
+
+# Open8030: this ground's frame change back to lifecycled's saved mode,
+# after the uplink's width (a frame change during a width switch can drop
+# the link).
+frame_restore() {
+	[ -n "$frame_back" ] || return 0
+	sleep 1
+	ar8030-linkctl frame-change "$frame_back" >/dev/null 2>&1 ||
+		echo "p1-ota: could not set frame change $frame_back again; lifecycled sends it on the next link" >&2
+	frame_back=
 }
 
 boost_off() {
@@ -207,6 +242,7 @@ boost_off() {
 		echo "p1-ota: could not restore the uplink; the air does it itself within ${BOOST_SECS}s" >&2
 	boosted=
 	uplink_normal
+	frame_restore
 }
 
 echo "Air: $AIR"
@@ -252,9 +288,18 @@ fi
 if [ -n "$boost" ]; then
 	mcs=5
 	uplink_wide || echo "p1-ota: could not widen the uplink, copying at $UPLINK_NORMAL MHz" >&2
-	air "ar8030-linkctl status 2>/dev/null" | grep -Eq "$BOOST_MCS8_IF" && { BOOST_ON=$BOOST_MCS8; mcs=8; }
+	frame=
+	if [ -n "$O8030" ]; then
+		saved=$(sed -n '1s/^\([0-2]\)$/\1/p' "$FRAME_SAVED" 2>/dev/null)
+		if ar8030-linkctl frame-change 0 >/dev/null 2>&1; then
+			frame="frame change 0, "
+			[ "${saved:-0}" = 0 ] || frame_back=$saved
+		fi
+	else
+		air "ar8030-linkctl status 2>/dev/null" | grep -Eq "$BOOST_MCS8_IF" && { BOOST_ON=$BOOST_MCS8; mcs=8; }
+	fi
 	if air "{ $BOOST_ON; } >/dev/null 2>&1 && { setsid sh -c 'sleep $BOOST_SECS; $BOOST_OFF' </dev/null >/dev/null 2>&1 & echo \$! > $BOOST_PID; }"; then
-		echo "  uplink boost: ${widened:+$UPLINK_WIDE MHz, }MCS 1-$mcs"
+		echo "  uplink boost: ${widened:+$UPLINK_WIDE MHz, }${frame}MCS 1-$mcs"
 	else
 		echo "p1-ota: uplink boost failed, copying at the normal rate" >&2
 	fi
