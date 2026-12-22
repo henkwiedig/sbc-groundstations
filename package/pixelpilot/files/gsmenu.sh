@@ -535,7 +535,7 @@ lifecycled_url() {
 # The radio firmware this ground's S97ar8030 started. Under Open8030 the
 # goggles set the video bandwidth and the frame structure (the air unit's
 # lifecycled refuses both), so their rows go to this side: 5-40 MHz, frame
-# modes 0 and 2, no auto switch (its config's bw_auto runs from the start).
+# modes 0, 1 and 2, no auto switch (its config's bw_auto runs from the start).
 ar8030_firmware() {
     cat /run/ar8030.firmware 2>/dev/null || echo stock
 }
@@ -1329,14 +1329,10 @@ case "$@" in
         ;;
     "get air artosyn frame_change")
         get_lifecycled_frame_change "$(link_shape_side)"
-        if [ "$(ar8030_firmware)" = open8030 ]; then
-            # Open8030 has no mode 1 (refused); its mode 2 carries the most video
-            emit_values "2\x1fShort radio cycle (4.7 ms): the most video bitrate under Open8030\n0\x1fThe chip's own cycle (5.6 ms): less bitrate and more latency than 2"
-        else
-            # Bench Ascent Lite + VRX Pro 11-12: mode 2 ~15 % less capacity, the latency
-            # target ~8 ms lower; mode 0 below mode 2 on both
-            emit_values "1\x1fLong radio cycle (8 ms): the most video bitrate\n2\x1fShort radio cycle (4.7 ms): ~8 ms less latency, ~15%% less bitrate\n0\x1fThe chip's own cycle (5.6 ms): less bitrate and more latency than 2"
-        fi
+        # Bench Ascent Lite + VRX Pro 11-12 (stock): mode 2 ~15 % less capacity, the
+        # latency target ~8 ms lower; mode 0 below mode 2 on both. Open8030 runs the
+        # same three (P1 + VRX 12-22: mode 1 ~4 ms more capture->rx than mode 2).
+        emit_values "1\x1fLong radio cycle (8 ms): the most video bitrate\n2\x1fShort radio cycle (4.7 ms): ~8 ms less latency, ~15%% less bitrate\n0\x1fThe chip's own cycle (5.6 ms): less bitrate and more latency than 2"
         ;;
     "get air artosyn standby")
         get_lifecycled_standby air
