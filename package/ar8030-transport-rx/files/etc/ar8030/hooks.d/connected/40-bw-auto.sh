@@ -12,8 +12,8 @@
 # this covers a reconnect, a reboot and another air unit. An air unit
 # without the setting reads as not auto. In the background: the IP link
 # comes up with 30-ifup.sh.
-# Not under the Open8030 radio firmware: its ground chip's bandwidth policy is
-# its config's bw_auto from the start, there is no live switch.
+# Not under the Open8030 radio firmware: there this ground's own bandwidth
+# setting takes auto (the menu sets it here, ar8030-lifecycled keeps it).
 [ "$(cat /run/ar8030.firmware 2>/dev/null)" = open8030 ] && exit 0
 AIR_API=${AR8030_AIR_API:-http://192.168.100.1:8899/api/v1}
 LOCAL_API=${AR8030_LOCAL_API:-http://127.0.0.1:8899/api/v1}

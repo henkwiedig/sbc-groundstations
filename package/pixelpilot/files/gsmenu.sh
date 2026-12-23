@@ -534,8 +534,8 @@ lifecycled_url() {
 
 # The radio firmware this ground's S97ar8030 started. Under Open8030 the
 # goggles set the video bandwidth and the frame structure (the air unit's
-# lifecycled refuses both), so their rows go to this side: 5-40 MHz, frame
-# modes 0, 1 and 2, no auto switch (its config's bw_auto runs from the start).
+# lifecycled refuses both), so their rows go to this side: auto or 5-40 MHz
+# (auto: this chip's automatic width, 5-20 MHz), frame modes 0, 1 and 2.
 ar8030_firmware() {
     cat /run/ar8030.firmware 2>/dev/null || echo stock
 }
@@ -1314,7 +1314,7 @@ case "$@" in
     "get air artosyn bandwidth")
         get_lifecycled_bandwidth "$(link_shape_side)"
         if [ "$(ar8030_firmware)" = open8030 ]; then
-            emit_values "5\n10\n20\n40"
+            emit_values "auto\n5\n10\n20\n40"
         else
             emit_values "auto\n1\n2\n5\n10\n20\n40"
         fi
