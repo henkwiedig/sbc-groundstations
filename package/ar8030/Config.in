@@ -102,9 +102,12 @@ config BR2_PACKAGE_AR8030_PAIR_TOOL
 	default y
 	select BR2_PACKAGE_CJSON
 	help
-	  Installs bb_pair as /usr/bin/ar8030-pair: the vendor's
-	  pair/bind utility. Talks to ar8030d over the local RPC socket,
-	  so the daemon has to be running.
+	  Installs bb_pair as /usr/libexec/ar8030/bb_pair: the vendor's
+	  pair/bind utility, which ar8030-lifecycled runs to pair under
+	  the stock radio firmware. Off the PATH: the command line is
+	  ar8030-pair (ar8030-transport), which asks lifecycled to pair.
+	  Talks to ar8030d over the local RPC socket, so the daemon has
+	  to be running.
 
 	  On a successful pair, also writes the peer's MAC into the
 	  on-disk baseband config (see 0005-*.patch) so it survives the

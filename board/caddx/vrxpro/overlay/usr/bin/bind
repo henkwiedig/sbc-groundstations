@@ -1,6 +1,8 @@
 #!/bin/sh
-
-/usr/bin/ar8030-pair &
+# The bind button (PixelPilot's bind dialog): ar8030-pair, which asks
+# ar8030-lifecycled to pair (POST /api/v1/pair), with either radio firmware;
+# exit 0 paired, 1 not. A tick a second meanwhile.
+ar8030-pair &
 PAIR_PID=$!
 
 while kill -0 "$PAIR_PID" 2>/dev/null
@@ -10,5 +12,3 @@ do
 done
 
 wait "$PAIR_PID"
-PAIR_STATUS=$?
-exit $PAIR_STATUS

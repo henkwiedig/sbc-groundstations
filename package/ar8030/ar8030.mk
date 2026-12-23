@@ -147,7 +147,7 @@ endef
 ifeq ($(BR2_PACKAGE_AR8030_PAIR_TOOL),y)
 define AR8030_INSTALL_PAIR_TOOL
 	$(INSTALL) -D -m 0755 $(AR8030_BUILDDIR)/dev_helper/bb_pair/bb_pair \
-		$(TARGET_DIR)/usr/bin/ar8030-pair
+		$(TARGET_DIR)/usr/libexec/ar8030/bb_pair
 endef
 endif
 

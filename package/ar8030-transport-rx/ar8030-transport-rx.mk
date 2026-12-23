@@ -90,6 +90,8 @@ define AR8030_TRANSPORT_RX_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/bin/ar8030-linkctl
 	$(INSTALL) -D -m 0755 $(@D)/lifecycled/ar8030-lifecycled \
 		$(TARGET_DIR)/usr/bin/ar8030-lifecycled
+	$(INSTALL) -D -m 0755 $(@D)/lifecycled/ar8030-pair \
+		$(TARGET_DIR)/usr/bin/ar8030-pair
 	$(INSTALL) -D -m 0755 $(@D)/xdata/ar8030-xdata \
 		$(TARGET_DIR)/usr/bin/ar8030-xdata
 	$(INSTALL) -D -m 0755 $(AR8030_TRANSPORT_RX_PKGDIR)/files/etc/ar8030/hooks.d/connected/30-ifup.sh \

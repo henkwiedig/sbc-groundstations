@@ -1,9 +1,8 @@
 #!/bin/sh
-# The bind button (PixelPilot's bind dialog). ar8030-lifecycled owns the
-# link, so pair through its API: the call returns when ar8030-pair is done,
-# 200 when it paired, 502 when it failed. A tick a second meanwhile, as on
-# the VRX Pro.
-wget -q -T 120 -O - --post-data="" http://127.0.0.1:8899/api/v1/pair &
+# The bind button (PixelPilot's bind dialog): ar8030-pair, which asks
+# ar8030-lifecycled to pair (POST /api/v1/pair), with either radio firmware;
+# exit 0 paired, 1 not. A tick a second meanwhile.
+ar8030-pair &
 PAIR_PID=$!
 
 while kill -0 "$PAIR_PID" 2>/dev/null
