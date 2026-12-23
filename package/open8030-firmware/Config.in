@@ -29,6 +29,7 @@ config BR2_PACKAGE_OPEN8030_FIRMWARE_CFLAGS
 	depends on BR2_PACKAGE_OPEN8030_FIRMWARE
 	help
 	  Open8030's build options for the board (open8030 image
-	  --cflags): an air unit adds -DAR_ROLE_AP. The ground's video
+	  --cflags): an air unit adds -DAR_ROLE_AP, a USB ground (the VRX
+	  Pro, profile ascent-vrx-pro) -DAR_FORCE_USB. The ground's video
 	  comes in on port 2, so port 2 is the big port, with a 64 KiB
 	  receive ring.

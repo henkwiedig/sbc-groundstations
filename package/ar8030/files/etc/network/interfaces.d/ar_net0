@@ -15,7 +15,13 @@
 # now both ends run ar8030-tun, and port 2 belongs to ar8030-transport-tx/
 # -rx's own video socket (ar8030-transport/tx/main.c's DEFAULT_VIDEO_PORT),
 # which has to coexist with this on the same slot.
+#
+# Under the Open8030 radio firmware (/run/ar8030.firmware, S97ar8030) the
+# air unit's ar_net0 is artosyn_drv's own netdev, which frames every packet
+# on a plain chip socket (Open8030 has no datagram sockets): -G frames here
+# the same way, and -t/-r size the socket for Open8030's small ports
+# (4/8 KiB), as the air's netdev does.
 iface ar_net0 inet manual
 	pre-up modprobe tun
-	pre-up start-stop-daemon -S -b -q -m -p /var/run/ar8030-tun.pid -x /usr/bin/ar8030-tun -- -d ar_net0 -i 192.168.100.2 -u 0 -p 3
+	pre-up start-stop-daemon -S -b -q -m -p /var/run/ar8030-tun.pid -x /usr/bin/ar8030-tun -- -d ar_net0 -i 192.168.100.2 -u 0 -p 3 $([ "$(cat /run/ar8030.firmware 2>/dev/null)" = open8030 ] && echo -G -t 4096 -r 8192)
 	post-down start-stop-daemon -K -q -p /var/run/ar8030-tun.pid

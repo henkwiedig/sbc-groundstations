@@ -15,6 +15,13 @@ gsmenu:
     ground:
       - label: Generate support package
         action: /usr/bin/collect_support_data.sh
+      # The radio firmware of the drone and these goggles together (Open8030 or
+      # stock, /usr/bin/ar8030-firmware): the video drops for ~30 s. Shows a
+      # message only when something is left to do (no link to the drone).
+      - label: "Radio firmware: Open8030"
+        action: /usr/bin/ar8030-firmware open8030
+      - label: "Radio firmware: stock"
+        action: /usr/bin/ar8030-firmware stock
 # enables collection of `os_mon.*` OSD facts
 # VRX Pro: the goggles' own supply voltage as os_mon.power.voltage (mV,
 # sensor=vrx) -- SARADC channel 5 through a x16 divider minus 300 mV, the
