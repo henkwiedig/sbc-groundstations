@@ -16,7 +16,7 @@
 # or as a plain environment variable to make.
 # ar8030-transport's open8030 branch (lifecycled --firmware open8030,
 # --write-open8030-cfg and frame modes 0/1/2; artosyn_drv net_datagram).
-AR8030_TRANSPORT_RX_VERSION = f1342109f874a2075e4db4fdf705e31ceebc6521
+AR8030_TRANSPORT_RX_VERSION = c569db7362bc3c27d8e19d63663172b7c4f4a5c0
 AR8030_TRANSPORT_RX_SITE = https://github.com/henkwiedig/ar8030-transport.git
 AR8030_TRANSPORT_RX_SITE_METHOD = git
 AR8030_TRANSPORT_RX_LICENSE = MIT
