@@ -1,0 +1,99 @@
+tuntap_bb: frame packets on the host over a plain chip socket (-G)
+
+Radio firmware without datagram sockets (Open8030) answers -95 to a
+socket opened with BB_SOCK_FLAG_DATAGRAM, and without the flag the
+library does not frame packets either (-g): IP packets then run together
+or split in the byte stream. The ar8030-transport netdev (artosyn_net,
+net_datagram=0) on the peer keeps its 0xab/len/xor/payload/0xbc framing
+on such a plain socket, so this end has to frame the same way without
+asking its chip for a datagram socket.
+
+BB_SOCK_FLAG_DATAGRAM_HOST turns on the library's packet framing like
+BB_SOCK_FLAG_DATAGRAM; the open request masks it away like every other
+host-only bit, so the chip opens a plain socket. ar8030-tun -G uses it.
+The default (datagram on both ends, for stock firmware) is unchanged.
+
+--- a/com/bb_api.h	2026-12-23 19:26:17.180662052 +0100
++++ b/com/bb_api.h	2026-12-23 19:26:17.206155778 +0100
+@@ -45,6 +45,11 @@
+ #define BB_SOCK_FLAG_TROC           (1 << 2)                    /**<@attention 指示socket当基带连接时清空TX buffer中的历史数据（TX buffer reset on connect），仅芯片侧支持*/
+ #define BB_SOCK_FLAG_DATAGRAM       (1 << 3)                    /**<@attention 指示socket传输为数据包模式，仅host driver侧支持*/
+ #define BB_SOCK_FLAG_SBUS           (1 << 4)                    /**<@attention 指示socket为SBUS模式，即先清除发送队列再写入数据，以防止历史数据堆积，芯片侧支持且要求整包写入*/
++/* Packet framing on this host as BB_SOCK_FLAG_DATAGRAM, but a plain stream
++ * socket on the chip: for radio firmware without datagram sockets
++ * (Open8030), whose peer frames packets the same way on its host. Never
++ * sent to the chip. */
++#define BB_SOCK_FLAG_DATAGRAM_HOST  (1 << 8)
+ 
+ // chan cfg flags
+ #define BB_CHAN_HOP_AUTO            (1 << 0)                    /**<@note 指示使能信道自适应的bit位标志*/
+--- a/app/ar8030/session_socket.c	2026-12-23 19:26:17.185140169 +0100
++++ b/app/ar8030/session_socket.c	2026-12-23 19:26:17.206326817 +0100
+@@ -207,7 +207,7 @@
+         return -2;
+     }
+ 
+-    if (flg & BB_SOCK_FLAG_DATAGRAM) {
++    if (flg & (BB_SOCK_FLAG_DATAGRAM | BB_SOCK_FLAG_DATAGRAM_HOST)) {
+         sock->datagram_buffer_rx = malloc(BUFLEN);
+         sock->datagram_buffer_tx = malloc(BUFLEN);
+         sock->datagram_mode      = 1;
+--- a/dev_helper/tuntap_bb/test_bb_tun.h	2026-12-23 19:26:17.193073885 +0100
++++ b/dev_helper/tuntap_bb/test_bb_tun.h	2026-12-23 19:26:17.206456639 +0100
+@@ -15,6 +15,7 @@
+     // On by default: needs 0008-session_socket-preserve-datagram-flag-on-open.patch
+     // on this end and the camera's (unpatched, upstream-hardcoded) netif on the
+     // other to actually agree -- see that patch and -g/--no-datagram below.
++    // 2 (-G/--host-framing): framed here, plain socket on the chip.
+     int  datagram_flg = 1;
+     // tun field
+     int  ipset_flg    = 0;
+--- a/dev_helper/tuntap_bb/test_bb_tun.cpp	2026-12-23 19:26:17.189114045 +0100
++++ b/dev_helper/tuntap_bb/test_bb_tun.cpp	2026-12-23 19:26:17.206411595 +0100
+@@ -24,6 +24,8 @@
+     printf(" -r --rx_buf            buffer len of rx\n");
+     printf(" -t --tx_buf            buffer len of tx\n");
+     printf(" -g --no-datagram       don't use BB_SOCK_FLAG_DATAGRAM (on by default)\n");
++    printf(" -G --host-framing      frame packets on this host only, on a plain chip socket\n");
++    printf("                        (radio firmware without datagram sockets: Open8030)\n");
+ 
+     return 0;
+ }
+@@ -135,7 +137,9 @@
+     cfg.bb_fd = bb_socket_open(cfg.pdev,
+                                cfg.slot_id,
+                                cfg.port_id,
+-                               BB_SOCK_FLAG_RX | BB_SOCK_FLAG_TX | (cfg.datagram_flg ? BB_SOCK_FLAG_DATAGRAM : 0),
++                               BB_SOCK_FLAG_RX | BB_SOCK_FLAG_TX |
++                                   (cfg.datagram_flg == 2 ? BB_SOCK_FLAG_DATAGRAM_HOST :
++                                    cfg.datagram_flg      ? BB_SOCK_FLAG_DATAGRAM : 0),
+                                &opt);
+     if (cfg.bb_fd < 0) {
+         printf("create bb socket failed!\n");
+@@ -156,7 +160,7 @@
+ {
+     int         opt           = 0;
+     int         flag_help     = 0;
+-    const char* short_options = "hp:i:u:d:vr:t:g";
++    const char* short_options = "hp:i:u:d:vr:t:gG";
+     uint32_t    rx_buffer     = 40000;
+     uint32_t    tx_buffer     = 60000;
+ 
+@@ -172,6 +176,7 @@
+         { "rx_buf",required_argument, NULL, 'r'},
+         { "tx_buf",required_argument, NULL, 't'},
+         { "no-datagram", no_argument, NULL, 'g'},
++        { "host-framing", no_argument, NULL, 'G'},
+         { 0,       0,                 0,    0  },
+     };
+ 
+@@ -205,6 +210,9 @@
+         case 'g':
+             cfg.datagram_flg = 0;
+             break;
++        case 'G':
++            cfg.datagram_flg = 2;
++            break;
+         default:
+             printf("unknown option\n");
+             break;

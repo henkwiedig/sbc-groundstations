@@ -1,0 +1,46 @@
+usb_dev: accept a vendor-class interface and a missing serial
+
+The daemon took only a chip whose bulk endpoints sit in a HID-class
+interface, which is how stock firmware describes itself. Open8030
+describes the same two bulk endpoints (0x81 in, 0x01 out) in a
+vendor-class interface, so the daemon never opened it: "no AR8030
+device known". Look for a HID-class interface first, then for a
+vendor-class one.
+
+Open8030 also has no string descriptors. libusb then returns a negative
+error for the serial number, which became seriallen, and the hotplug
+events memcpy seriallen bytes: a negative length. An unreadable serial
+is now an empty one.
+
+--- a/daemon/dev8030/usb8030/usb_dev.c	2026-12-23 19:10:03.846014244 +0100
++++ b/daemon/dev8030/usb8030/usb_dev.c	2026-12-23 19:10:03.865419254 +0100
+@@ -469,6 +469,17 @@
+                                              &curinfo->hid_endpoint_out,
+                                              &curinfo->hid_endpoint_in_max_size,
+                                              &curinfo->hid_endpoint_out_max_size);
++        // Stock firmware puts its two bulk endpoints in a HID-class
++        // interface; Open8030 puts the same two in a vendor-class one.
++        if (iface < 0) {
++            iface = usb_find_class_interface(conf_desc,
++                                             nb_ifaces,
++                                             LIBUSB_CLASS_VENDOR_SPEC,
++                                             &curinfo->hid_endpoint_in,
++                                             &curinfo->hid_endpoint_out,
++                                             &curinfo->hid_endpoint_in_max_size,
++                                             &curinfo->hid_endpoint_out_max_size);
++        }
+ 
+         if (iface < 0) {
+             err = 1;
+@@ -485,6 +496,11 @@
+                                                                 curinfo->serialindex,
+                                                                 curinfo->serialbuff,
+                                                                 sizeof(curinfo->serialbuff));
++        // No serial string (Open8030 has none): an empty one, not a
++        // negative libusb error that the hotplug events memcpy as a length.
++        if (curinfo->seriallen < 0) {
++            curinfo->seriallen = 0;
++        }
+ 
+         err = libusb_claim_interface(handle, iface);
+         if (err != 0) {
