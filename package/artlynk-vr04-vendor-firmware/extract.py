@@ -237,7 +237,15 @@ def make_gnd_config(out, ascent_cfg):
     # (leave a row losing > 2 of 256 frames, barred 10-80 s) held the video
     # at MCS 8 where stock runs 10-12 (whoop flights 2026-12-21: 9.2 Mbit/s
     # median with it, 14.1 without, stock 13.9, no more frames lost).
-    cfg["baseband"]["basic"]["dev"]["mcs"]["slot"]["open8030"] = {"error_rule": {"enable": False}}
+    # And its automatic width's own thresholds, which ar8030-lifecycled puts
+    # in place of bw_auto.threshold above (stock and Open8030 read those
+    # differently): -2/0 narrows only below -0.9 dB and widens from 5 MHz at
+    # ~7 dB, where 3/6 narrowed below 9.2 dB and cost the video its
+    # rate (whoop flights 2026-12-23).
+    cfg["baseband"]["basic"]["dev"]["mcs"]["slot"]["open8030"] = {
+        "error_rule": {"enable": False},
+        "bw_auto": {"threshold": {"low": -2, "high": 0}},
+    }
     (out / "vr04_gnd.json").write_text(json.dumps(cfg, indent=1))
 
 
