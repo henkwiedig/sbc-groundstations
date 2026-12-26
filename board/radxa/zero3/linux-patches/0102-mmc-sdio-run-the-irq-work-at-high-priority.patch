@@ -1,0 +1,31 @@
+mmc: core: run the SDIO interrupt work at high priority
+
+sdio_signal_irq() queues its work on system_wq, so a normal-priority kworker
+on the core that took the interrupt fetches the data. On the RunCam WiFiLink
+(dw_mmc, AIC8800D80 on SDIO) that worker was seen waiting 10 ms behind a busy
+user thread while other cores were idle, long enough for the WiFi chip to run
+out of buffers. Use system_highpri_wq (nice -20) instead.
+
+---
+--- a/drivers/mmc/core/sdio.c
++++ b/drivers/mmc/core/sdio.c
+@@ -1109,7 +1109,7 @@
+ 		if (!(host->caps2 & MMC_CAP2_SDIO_IRQ_NOTHREAD))
+ 			wake_up_process(host->sdio_irq_thread);
+ 		else if (host->caps & MMC_CAP_SDIO_IRQ)
+-			schedule_work(&host->sdio_irq_work);
++			queue_work(system_highpri_wq, &host->sdio_irq_work);
+ 	}
+ 
+ out:
+--- a/drivers/mmc/core/sdio_irq.c
++++ b/drivers/mmc/core/sdio_irq.c
+@@ -132,7 +132,7 @@
+ void sdio_signal_irq(struct mmc_host *host)
+ {
+ 	host->sdio_irq_pending = true;
+-	schedule_work(&host->sdio_irq_work);
++	queue_work(system_highpri_wq, &host->sdio_irq_work);
+ }
+ EXPORT_SYMBOL_GPL(sdio_signal_irq);
+ 
