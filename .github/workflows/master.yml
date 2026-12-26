@@ -91,24 +91,12 @@ jobs:
 
           DEFCONFIG=${NAME}_defconfig bash build.sh
 
-          # A P1 ground unit's update image under a fixed name, so a release
-          # replaces it instead of collecting one per commit: the commit goes
-          # (<release>_OpenIPC_<sha>.img -> <release>_OpenIPC.img), the unit's
-          # tag stays (_OpenIPC-VRX_<sha>.img -> _OpenIPC-VRX.img). The
-          # SD-card update and the stock update menu take any P1_GND_*.img.
-          for f in output/${NAME}_defconfig/images/P1_GND_*_OpenIPC*_*.img; do
-            if [ -f "$f" ]; then
-              mv "$f" "${f%_*}.img"
-            fi
-          done
-          # The SinYine F1 VRX's: SinYine_F1_VRX_99991231_OpenIPC_<sha>.bin ->
-          # SinYine_F1_VRX_99991231_OpenIPC.bin (its stock upgrade menu and the
-          # SD-card update take any SinYine_F1_VRX_*.bin).
-          for f in output/${NAME}_defconfig/images/SinYine_F1_VRX_*_OpenIPC_*.bin; do
-            if [ -f "$f" ]; then
-              mv "$f" "${f%_*}.bin"
-            fi
-          done
+          # The P1 ground units' update images (P1_GND_*_OpenIPC_<sha>.img,
+          # _OpenIPC-VRX_<sha>.img, SinYine_F1_VRX_*_OpenIPC_<sha>.bin) keep the
+          # commit in their name, or two builds on the same stock release cannot
+          # be told apart once downloaded. The SD-card update and the stock
+          # update menus take any P1_GND_*.img / SinYine_F1_VRX_*.bin.
+          # release-on-master deletes the superseded ones from the snapshot.
 
       - name: Upload images to workflow artifacts
         uses: actions/upload-artifact@v6
@@ -122,8 +110,8 @@ jobs:
             /mnt/workspace/output/${{ matrix.platform }}_defconfig/images/${{ matrix.platform }}_rootfs.squashfs
             /mnt/workspace/output/${{ matrix.platform }}_defconfig/images/${{ matrix.platform }}.tar.gz
             /mnt/workspace/output/${{ matrix.platform }}_defconfig/images/${{ matrix.platform }}_testboot.tar
-            /mnt/workspace/output/${{ matrix.platform }}_defconfig/images/P1_GND_*_OpenIPC*.img
-            /mnt/workspace/output/${{ matrix.platform }}_defconfig/images/SinYine_F1_VRX_*_OpenIPC*.bin
+            /mnt/workspace/output/${{ matrix.platform }}_defconfig/images/P1_GND_*_OpenIPC*_*.img
+            /mnt/workspace/output/${{ matrix.platform }}_defconfig/images/SinYine_F1_VRX_*_OpenIPC_*.bin
           retention-days: 7
 
   release-on-master:
@@ -152,6 +140,35 @@ jobs:
           files: artifacts/**/*
           prerelease: true
           overwrite: true
+
+      # The ground units' update images carry the commit in their name, so the
+      # upload above never replaces them: delete the ones this build supersedes,
+      # only for a unit it has an image of. A failed delete leaves an extra
+      # file, no reason to fail the release.
+      - name: Delete superseded update images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=buildroot-snapshot
+          if ! assets=$(gh release view "$tag" --json assets --jq '.assets[].name'); then
+            echo "::warning::${tag}: cannot list the assets; superseded images stay"
+            exit 0
+          fi
+          for family in 'P1_GND_*_OpenIPC[_.]*' 'P1_GND_*_OpenIPC-VRX[_.]*' 'SinYine_F1_VRX_*_OpenIPC[_.]*'; do
+            new=$(find artifacts -type f -name "$family" -printf '%f\n' | head -1)
+            if [ -z "$new" ]; then
+              continue
+            fi
+            while IFS= read -r old; do
+              # unquoted on purpose: $family is a pattern
+              if [[ "$old" == $family && "$old" != "$new" ]]; then
+                echo "deleting ${old}, superseded by ${new}"
+                gh release delete-asset "$tag" "$old" --yes ||
+                  echo "::warning::${tag}: could not delete ${old}"
+              fi
+            done <<< "$assets"
+          done
 
   release-on-tag:
     name: Release Version (on tag)

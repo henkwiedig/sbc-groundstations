@@ -94,24 +94,11 @@ jobs:
 
           DEFCONFIG=${NAME}_defconfig bash build.sh
 
-          # A P1 ground unit's update image under a fixed name, so a release
-          # replaces it instead of collecting one per commit: the commit goes
-          # (<release>_OpenIPC_<sha>.img -> <release>_OpenIPC.img), the unit's
-          # tag stays (_OpenIPC-VRX_<sha>.img -> _OpenIPC-VRX.img). The
-          # SD-card update and the stock update menu take any P1_GND_*.img.
-          for f in output/${NAME}_defconfig/images/P1_GND_*_OpenIPC*_*.img; do
-            if [ -f "$f" ]; then
-              mv "$f" "${f%_*}.img"
-            fi
-          done
-          # The SinYine F1 VRX's: SinYine_F1_VRX_99991231_OpenIPC_<sha>.bin ->
-          # SinYine_F1_VRX_99991231_OpenIPC.bin (its stock upgrade menu and the
-          # SD-card update take any SinYine_F1_VRX_*.bin).
-          for f in output/${NAME}_defconfig/images/SinYine_F1_VRX_*_OpenIPC_*.bin; do
-            if [ -f "$f" ]; then
-              mv "$f" "${f%_*}.bin"
-            fi
-          done
+          # The P1 ground units' update images (P1_GND_*_OpenIPC_<sha>.img,
+          # _OpenIPC-VRX_<sha>.img, SinYine_F1_VRX_*_OpenIPC_<sha>.bin) keep the
+          # commit in their name, or two builds on the same stock release cannot
+          # be told apart once downloaded. The SD-card update and the stock
+          # update menus take any P1_GND_*.img / SinYine_F1_VRX_*.bin.
 
       - name: Upload firmware
         uses: softprops/action-gh-release@v2
@@ -131,5 +118,5 @@ jobs:
             /mnt/workspace/output/${{ inputs.platform }}_defconfig/images/${{ inputs.platform }}_rootfs.squashfs
             /mnt/workspace/output/${{ inputs.platform }}_defconfig/images/${{ inputs.platform }}.tar.gz
             /mnt/workspace/output/${{ inputs.platform }}_defconfig/images/${{ inputs.platform }}_testboot.tar
-            /mnt/workspace/output/${{ inputs.platform }}_defconfig/images/P1_GND_*_OpenIPC*.img
-            /mnt/workspace/output/${{ inputs.platform }}_defconfig/images/SinYine_F1_VRX_*_OpenIPC*.bin
+            /mnt/workspace/output/${{ inputs.platform }}_defconfig/images/P1_GND_*_OpenIPC*_*.img
+            /mnt/workspace/output/${{ inputs.platform }}_defconfig/images/SinYine_F1_VRX_*_OpenIPC_*.bin
