@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 /*
- * RunCam WiFiLink -- CPU DVFS enablement (opt-in, selected from the boot menu).
+ * RunCam WiFiLink -- CPU DVFS enablement. Default device tree of this board;
+ * the boot menu entry "Safe" boots the plain Radxa one (CPU fixed at 816 MHz).
  *
  * The stock Radxa Zero 3W device tree declares the CPU supply as an external
  * regulator on i2c0 at 0x40 (silergy,syr827 in the Radxa BSP). The RunCam
