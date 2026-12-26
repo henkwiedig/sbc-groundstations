@@ -3,66 +3,62 @@
  * RunCam WiFiLink -- CPU DVFS enablement (opt-in, selected from the boot menu).
  *
  * The stock Radxa Zero 3W device tree declares the CPU supply as an external
- * regulator on i2c0 at 0x40 (rockchip,rk8600 upstream, silergy,syr827 in the
- * Radxa BSP). The RunCam WiFiLink does not populate that chip -- nothing
- * answers at 0x40 on i2c0 -- so fan53555 fails with "Failed to get chip ID!",
- * vdd_cpu is never registered, rockchip-cpufreq bails out with "Failed to
- * initialize dvfs info cpu0", and no cpufreq policy is created at all. The CPU
- * is then left at the 816 MHz boot clock for the life of the system.
+ * regulator on i2c0 at 0x40 (silergy,syr827 in the Radxa BSP). The RunCam
+ * WiFiLink does not populate that chip, so vdd_cpu is never registered, no
+ * cpufreq policy is created and the CPU stays at its 816 MHz boot clock.
  *
- * (Confirmed to be a hardware difference and not a build problem: an unrelated
- * RubyFPV image on kernel 5.10 shows the identical empty 0x40, missing vdd_cpu
- * and 816 MHz armclk on the same board.)
+ * The board has a TCS4525 at 0x1c on the same bus instead, the part and address
+ * the Radxa CM3 uses for vdd_cpu. Checked on a running WiFiLink (regulator added
+ * with a runtime overlay, clock and voltage set by a test module):
+ *  - it feeds the CPU: the CPU's PVTM ring oscillator follows its voltage;
+ *  - VSEL0 (0x11) is the active setting, 1.025 V after boot;
+ *  - "816 MHz" runs at 811 MHz. Above that the real clock follows the voltage:
+ *    "1104 MHz" at 900 mV gives 1317 MHz, "1416 MHz" at 925 mV 1448 MHz and at
+ *    1025 mV 1617 MHz;
+ *  - 20 s with all four cores loaded, no cpufreq policy: 70 C at 816 MHz/1.025 V,
+ *    71 C at 1104 MHz/900 mV, 76 C at 1416 MHz/925 mV, above 82 C at 1416 MHz/
+ *    1.025 V.
  *
- * This variant replaces the absent i2c regulator with a regulator-fixed node so
- * the OPP core has a supply to reference.
- *
- * IMPORTANT: regulator-fixed does NOT change the rail. It only declares what
- * the rail already is. The OPP core then calls regulator_is_supported_voltage()
- * for each OPP and marks every one needing more than the declared voltage as
- * unavailable -- so this single value is what caps the frequency, and the OPP
- * table itself needs no editing.
- *
- * The BSP applies per-chip leakage/PVTM binning on top of the DT voltages, so
- * the effective requirements are lower than opp-table-0 states. Measured on a
- * WiFiLink: 1104 MHz -> 900 mV, 1416 MHz -> 925 mV, 1608 MHz -> 1000 mV.
- *
- * 900000 uV therefore enables 408/600/816/1104 MHz. Higher steps are
- * deliberately left out: at 1608 MHz the SoC saturates its 85 C trip and the
- * thermal governor throttles back to 408 MHz, which is worse than stock.
- *
- * WARNING: the real rail voltage on this board has never been measured. If it
- * sits below 900 mV then 1104 MHz runs undervolted. That cannot damage the
- * silicon -- this change is physically incapable of raising the voltage -- but
- * it surfaces as hangs or silent miscomputation under sustained load or heat
- * rather than as a clean error. That is why this is a boot-menu option and not
- * the default.
+ * Booted on one WiFiLink: cpufreq-dt with ondemand scales 408-1416 MHz at
+ * 850-925 mV (pvtm-volt-sel 3). 7 minutes with all cores loaded at 1416 MHz
+ * levelled off at 81 C (max 81.7) without throttling, computed results correct.
+ * Steps above 1416 MHz are left out because of the heat.
  */
 
 #include "rk3566-radxa-zero-3w-aic8800ds2.dts"
+
+/* Nothing is populated at i2c0 0x40 on this board. */
+/delete-node/ &vdd_cpu;
 
 / {
 	/* Distinct model string so the running system can be checked with
 	 * `cat /proc/device-tree/model`. Nothing matches on it; driver binding
 	 * uses `compatible`, which is inherited unchanged. */
 	model = "RunCam WiFiLink (CPU DVFS enabled)";
+};
 
-	vdd_cpu_fixed: vdd-cpu-fixed {
-		compatible = "regulator-fixed";
+&i2c0 {
+	vdd_cpu: tcs4525@1c {
+		compatible = "tcs,tcs4525";
+		reg = <0x1c>;
+		vin-supply = <&vcc5v0_sys>;
+		regulator-compatible = "fan53555-reg";
 		regulator-name = "vdd_cpu";
-		regulator-min-microvolt = <900000>;
-		regulator-max-microvolt = <900000>;
-		regulator-always-on;
+		/* Range of the CPU OPP table, not of the chip. */
+		regulator-min-microvolt = <850000>;
+		regulator-max-microvolt = <1150000>;
+		regulator-init-microvolt = <1025000>;
+		regulator-ramp-delay = <2300>;
+		fcs,suspend-voltage-selector = <1>;
 		regulator-boot-on;
+		regulator-always-on;
+		regulator-state-mem {
+			regulator-off-in-suspend;
+		};
 	};
 };
 
-/* Nothing is populated at i2c0 0x40 on this board. Keep the node for reference
- * but stop fan53555 from probing it. */
-&vdd_cpu {
-	status = "disabled";
-};
-
-&cpu0 {
-	cpu-supply = <&vdd_cpu_fixed>;
+&cpu0_opp_table {
+	/delete-node/ opp-1608000000;
+	/delete-node/ opp-1800000000;
 };
