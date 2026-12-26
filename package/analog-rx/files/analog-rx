@@ -1,0 +1,38 @@
+#!/bin/sh
+# analog-rx [WiFi channel] [seconds]: analog FPV video from the internal AIC8800D80 WiFi chip on HDMI.
+# Default channel 132 = 5660 MHz (R1 is 5658). Ctrl-C ends it. Stops PixelPilot and takes over wlan0 while it runs.
+DIR=${ANALOG_RX_DIR:-/usr/share/analog-rx}; [ -e "$DIR/live.bin" ] || DIR=$(dirname "$(readlink -f "$0")")
+VIEW=$(command -v aicview || echo "$DIR/aicview")
+CH=${1:-132}; SEC=${2:-0}; LOG=/tmp/analog-rx.log
+HOST=fe2c0000.mmc; DRV=/sys/bus/platform/drivers/dwmmc_rockchip
+GOV=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+# for tests with an unpatched image: a patched module next to this script is mounted over the installed one
+KO=/lib/modules/$(uname -r)/extra/aic8800_fdrv/aic8800_fdrv.ko
+if [ -e "$DIR/aic8800_fdrv.ko" ]; then grep -q aic8800_fdrv.ko /proc/mounts && umount "$KO"; mount --bind "$DIR/aic8800_fdrv.ko" "$KO"; fi
+
+reload_chip() { # power cycles the chip, gives it fresh firmware
+	timeout 15 rmmod aic8800_fdrv; timeout 15 rmmod aic8800_bsp
+	echo $HOST > $DRV/unbind; sleep 1; echo $HOST > $DRV/bind; sleep 2
+	timeout 20 modprobe aic8800_bsp; timeout 20 modprobe aic8800_fdrv; sleep 2
+}
+cleanup() {
+	trap - EXIT INT TERM
+	[ -n "$V" ] && kill -INT "$V" 2>/dev/null; wait
+	[ -n "$OLDGOV" ] && echo "$OLDGOV" > $GOV
+	reload_chip >/dev/null 2>&1; ifdown -f wlan0 >/dev/null 2>&1; ifup wlan0 >/dev/null 2>&1 &
+	[ -n "$PP" ] && /etc/init.d/S99pixelpilot start
+	exit 0
+}
+trap cleanup EXIT INT TERM
+
+if pidof pixelpilot >/dev/null; then PP=1; /etc/init.d/S99pixelpilot stop; sleep 1; fi
+reload_chip >/dev/null 2>&1
+kill $(pidof wpa_supplicant) 2>/dev/null; sleep 0.5
+ip link set wlan0 down; iw dev wlan0 set type monitor; ip link set wlan0 up
+iw dev wlan0 set channel "$CH" HT20 || { echo "cannot set channel $CH"; exit 1; }
+[ -e /dev/aiciq ] || { echo "no /dev/aiciq: the driver is not patched"; exit 1; }
+[ -e $GOV ] && { OLDGOV=$(cat $GOV); echo performance > $GOV; }   # clock changes make the decoder fall behind
+"$VIEW" /dev/aiciq "$SEC" 2> $LOG & V=$!
+sleep 0.5; kill -0 $V 2>/dev/null || { cat $LOG; exit 1; }
+python3 "$DIR/start.py" "$DIR/live.bin" & wait $!
+wait $V; V=

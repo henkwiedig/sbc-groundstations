@@ -1,0 +1,226 @@
+aic8800_fdrv: hand IQ stream packets (type 0x1f) to user space through /dev/aiciq
+
+Only used by the analog-rx package. Reading gives whole 23552-byte packets; writing or
+closing the device makes the chip code stop. While IQ data arrives, a pending command is
+not timed out, because the start command is answered only when the stream ends.
+
+--- a/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/aicwf_sdio.c
++++ b/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/aicwf_sdio.c
+@@ -2776,6 +2776,7 @@
+ 
+ #define SDIO_OTHER_INTERRUPT (0x1ul << 7)
+ 
++void aiciq_check_stop(void);
+ void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
+ {
+ 	struct aicwf_bus *bus_if = dev_get_drvdata(&func->dev);
+@@ -2796,6 +2797,7 @@
+ 	}
+ 
+ 	//AICWFDBG(LOGDEBUG, "fdrv %s enter \r\n", __func__);
++	aiciq_check_stop();
+     rwnx_wakeup_lock(sdiodev->rwnx_hw->ws_irqrx);
+ 
+ 
+--- a/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/aicwf_txrxif.c
++++ b/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/aicwf_txrxif.c
+@@ -281,6 +281,126 @@
+ #endif
+ #endif
+ 
++/* IQ stream packets (type 0x1f): read whole packets from /dev/aiciq, write "stop" to end the stream */
++#include <linux/miscdevice.h>
++#include <linux/poll.h>
++#include <linux/vmalloc.h>
++#define AICIQ_PKT 23552
++#define AICIQ_N 64
++static u8 *aiciq_buf;
++static unsigned int aiciq_w, aiciq_r, aiciq_lost;
++static unsigned long aiciq_last;
++static bool aiciq_open_flag;
++static atomic_t aiciq_stop = ATOMIC_INIT(0);
++static DECLARE_WAIT_QUEUE_HEAD(aiciq_wq);
++module_param(aiciq_lost, uint, 0644);
++
++static ssize_t aiciq_read(struct file *f, char __user *b, size_t n, loff_t *o)
++{
++	unsigned int r = aiciq_r;
++
++	if (n < AICIQ_PKT)
++		return -EINVAL;
++	if (r == smp_load_acquire(&aiciq_w)) {
++		if (f->f_flags & O_NONBLOCK)
++			return -EAGAIN;
++		if (wait_event_interruptible(aiciq_wq, r != smp_load_acquire(&aiciq_w)))
++			return -ERESTARTSYS;
++	}
++	if (copy_to_user(b, aiciq_buf + (r % AICIQ_N) * AICIQ_PKT, AICIQ_PKT))
++		return -EFAULT;
++	smp_store_release(&aiciq_r, r + 1);
++	return AICIQ_PKT;
++}
++
++static ssize_t aiciq_write(struct file *f, const char __user *b, size_t n, loff_t *o)
++{
++	atomic_set(&aiciq_stop, 1);
++	return n;
++}
++
++static __poll_t aiciq_poll(struct file *f, poll_table *t)
++{
++	poll_wait(f, &aiciq_wq, t);
++	return aiciq_r != smp_load_acquire(&aiciq_w) ? EPOLLIN | EPOLLRDNORM : 0;
++}
++
++static int aiciq_open(struct inode *i, struct file *f)
++{
++	static DEFINE_MUTEX(m);
++	int ret = 0;
++
++	mutex_lock(&m);
++	if (aiciq_open_flag || !aiciq_buf) {
++		ret = -EBUSY;
++	} else {
++		aiciq_r = smp_load_acquire(&aiciq_w);
++		smp_store_release(&aiciq_open_flag, true);
++	}
++	mutex_unlock(&m);
++	return ret;
++}
++
++static int aiciq_release(struct inode *i, struct file *f)
++{
++	atomic_set(&aiciq_stop, 1);	/* also when the reader crashed */
++	smp_store_release(&aiciq_open_flag, false);
++	return 0;
++}
++
++static const struct file_operations aiciq_fops = {
++	.owner = THIS_MODULE, .open = aiciq_open, .release = aiciq_release,
++	.read = aiciq_read, .write = aiciq_write, .poll = aiciq_poll, .llseek = noop_llseek,
++};
++static struct miscdevice aiciq_dev = { .minor = MISC_DYNAMIC_MINOR, .name = "aiciq", .fops = &aiciq_fops };
++static bool aiciq_reg;
++
++void aiciq_init(void)
++{
++	aiciq_last = jiffies - 60 * HZ;
++	aiciq_buf = vzalloc(AICIQ_N * AICIQ_PKT);
++	if (aiciq_buf)
++		aiciq_reg = !misc_register(&aiciq_dev);
++}
++
++void aiciq_exit(void)
++{
++	if (aiciq_reg)
++		misc_deregister(&aiciq_dev);
++	aiciq_reg = false;
++	vfree(aiciq_buf);
++	aiciq_buf = NULL;
++}
++
++/* the start command is answered only when the stream ends: keep waiting while data arrives */
++bool aiciq_alive(void)
++{
++	return time_before(jiffies, READ_ONCE(aiciq_last) + 3 * HZ);
++}
++
++/* called in the SDIO interrupt work: not reading for a while makes the chip code quit */
++void aiciq_check_stop(void)
++{
++	if (atomic_xchg(&aiciq_stop, 0) && aiciq_alive())
++		msleep(400);
++}
++
++static void aiciq_rx(const u8 *p, u32 n)
++{
++	unsigned int w = aiciq_w;
++
++	WRITE_ONCE(aiciq_last, jiffies);
++	if (!aiciq_buf || n < AICIQ_PKT || !smp_load_acquire(&aiciq_open_flag))
++		return;
++	if (w - smp_load_acquire(&aiciq_r) >= AICIQ_N) {
++		aiciq_lost++;
++		return;
++	}
++	memcpy(aiciq_buf + (w % AICIQ_N) * AICIQ_PKT, p, AICIQ_PKT);
++	smp_store_release(&aiciq_w, w + 1);
++	wake_up_interruptible(&aiciq_wq);
++}
++
+ int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
+ {
+ #ifdef AICWF_SDIO_SUPPORT
+@@ -313,6 +433,11 @@
+ 			data = buffer->read;
+ 			pkt_len = (*data | (*(data + 1) << 8));
+ 
++			if (data[2] == 0x1f && data[3] == 0) {
++				aiciq_rx(data, buffer->end - data);
++				break;
++			}
++
+ 			if ((data[2] & SDIO_TYPE_CFG) != SDIO_TYPE_CFG) { // type : data
+ 				aggr_len = pkt_len + RX_HWHRD_LEN;
+ 
+@@ -386,6 +511,10 @@
+ 			data = skb->data;
+ 			pkt_len = (*skb->data | (*(skb->data + 1) << 8));
+ 
++			if (data[2] == 0x1f && data[3] == 0) {
++				aiciq_rx(data, skb->len);
++				break;
++			}
+ 			if ((skb->data[2] & SDIO_TYPE_CFG) != SDIO_TYPE_CFG) { // type : data
+ 				aggr_len = pkt_len + RX_HWHRD_LEN;
+ 
+--- a/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/rwnx_cmds.c
++++ b/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/rwnx_cmds.c
+@@ -24,6 +24,7 @@
+ #else
+ #include "aicwf_usb.h"
+ #endif
++bool aiciq_alive(void);
+ /**
+  *
+  */
+@@ -248,7 +249,11 @@
+ 		}
+ 		#else
+ 		unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
+-		if (!wait_for_completion_timeout(&cmd->complete, tout)) {
++		unsigned long left = wait_for_completion_timeout(&cmd->complete, tout);
++
++		while (!left && aiciq_alive())
++			left = wait_for_completion_timeout(&cmd->complete, HZ);
++		if (!left) {
+ 			printk(KERN_CRIT"cmd timed-out\n");
+ 			#ifdef AICWF_SDIO_SUPPORT
+ 			ret = aicwf_sdio_writeb(sdiodev, sdiodev->sdio_reg.wakeup_reg, 2);
+--- a/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/rwnx_main.c
++++ b/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/rwnx_main.c
+@@ -5980,6 +5980,8 @@
+ 	complete(&hostif_register_done);
+ }
+ 
++void aiciq_init(void);
++void aiciq_exit(void);
+ static int __init rwnx_mod_init(void)
+ {
+ 	RWNX_DBG(RWNX_FN_ENTRY_STR);
+@@ -6010,6 +6012,7 @@
+ 		return -ENODEV;
+ 	}
+ 
++	aiciq_init();
+ #ifdef AICWF_PCIE_SUPPORT
+ 	return rwnx_platform_register_drv();
+ #else
+@@ -6038,6 +6041,7 @@
+ //#ifndef CONFIG_PLATFORM_ROCKCHIP
+ 	aicbsp_set_subsys(AIC_WIFI, AIC_PWR_OFF);
+ //#endif
++    aiciq_exit();
+     rwnx_free_cmd_array();
+ 
+ }
