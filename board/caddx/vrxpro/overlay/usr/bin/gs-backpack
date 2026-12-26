@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""
+gs-backpack -- ExpressLRS VRX backpack on the goggles' own WiFi chip.
+
+The backpack of an ELRS transmitter module sends ESP-NOW frames: 802.11 vendor
+action frames on channel 1 with MSPv2 inside. Sender and destination address
+are both the binding UID (first byte even). This listens for them with the WiFi
+interface in monitor mode, so normal WiFi is off meanwhile (one radio, one
+channel); /etc/init.d/S99backpack hands the interface over and back.
+
+Head tracking: while the radio asks for it (SET_HEAD_TRACKING, "HT Enable" in
+its Lua script) it gets the head angles as SET_PTR: pan, tilt, roll as channel
+values, --ht-range degrees to each side for the full 1000..2000 us. The angles
+are gs-headtrack's gimbal frames (UDP --head); switching it on makes the
+current head attitude the centre, as PixelPilot's BACK button does. They come
+only while the backpack is head tracking's output (S99headtrack). The radio
+drops them when none came for 1 s.
+
+Handled besides: SET_RECORDING_STATE, the radio's "DVR Rec" switch. It goes to
+PixelPilot (--mavlink-dvr-on-arm) as the armed flag of a MAVLink heartbeat,
+once per change, after the delay set on the radio. A flight controller that
+sends MAVLink heartbeats itself starts and stops the DVR too.
+
+The radio: the UID in --uid-file, which S99backpack makes of the bind phrase;
+other radios are ignored. ELRS's binding over the air is left out: the 4.x TX
+firmware never tells its backpack to send the bind packet. Nothing is acknowledged, in either direction: the
+radio sends every message about 10 times, the WiFi chip up to 7 times.
+"""
+import argparse
+import ctypes
+import errno
+import os
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+MSP_ELRS_REQU_VTX_PKT = 0x000B      # the radio repeats its cached settings
+MSP_ELRS_SET_RECORDING_STATE = 0x0305
+MSP_ELRS_SET_HEAD_TRACKING = 0x030D
+MSP_ELRS_SET_PTR = 0x0383
+CRSF_1000, CRSF_MID, CRSF_2000 = 191, 992, 1792
+PACKET_OUTGOING = 4
+MSG_FIFO = "/run/pixelpilot.msg"    # PixelPilot --osd-custom-message
+HEADTRACK_INIT = "/etc/init.d/S99headtrack"
+ARPHRD_IEEE80211_RADIOTAP = "803"
+
+SO_ATTACH_FILTER = 26
+# Only ESP-NOW frames reach us: 802.11 action frame, category 127, OUI 18:fe:34
+# behind a radiotap header of byte [2] length.
+ESPNOW_FILTER = [
+    (0x30, 0, 0, 2),            # ldb [2]
+    (0x07, 0, 0, 0),            # tax
+    (0x50, 0, 0, 0),            # ldb [x+0]
+    (0x15, 0, 3, 0xD0),         # jeq #0xd0, else drop
+    (0x40, 0, 0, 24),           # ld [x+24]
+    (0x15, 0, 1, 0x7F18FE34),   # jeq, else drop
+    (0x06, 0, 0, 0xFFFF),       # accept
+    (0x06, 0, 0, 0),            # drop
+]
+
+
+def log(msg):
+    print("%s gs-backpack: %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
+
+
+def osd_message(text):
+    """A popup on the goggles' screen; nothing when PixelPilot isn't reading."""
+    try:
+        fd = os.open(MSG_FIFO, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return
+    try:
+        os.write(fd, (text + "\n").encode())
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def crc8_dvb_s2(data):
+    c = 0
+    for b in data:
+        c ^= b
+        for _ in range(8):
+            c = ((c << 1) ^ 0xD5) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+    return c
+
+
+def msp_command(fn, payload):
+    body = struct.pack("<BHH", 0, fn, len(payload)) + payload
+    return b"$X<" + body + bytes([crc8_dvb_s2(body)])
+
+
+def espnow_packet(mac, seq, content):
+    """An ESP-NOW frame from and to mac, with a radiotap header for 6 Mbit/s."""
+    return (struct.pack("<BBHIB", 0, 0, 9, 1 << 2, 12) +
+            b"\xd0\x00\x00\x00" + mac + mac + b"\xff" * 6 +
+            struct.pack("<H", (seq & 0xFFF) << 4) +
+            b"\x7f\x18\xfe\x34" + os.urandom(4) +
+            bytes([0xDD, 5 + len(content)]) + b"\x18\xfe\x34\x04\x01" + content)
+
+
+def gimbal_angles(frame):
+    """(pan, tilt, roll) in degrees from a gs-headtrack gimbal frame, or None."""
+    if len(frame) != 10 or frame[:2] != b"\xa5\x5a":
+        return None
+    v = int.from_bytes(frame[3:8], "little")
+    return tuple(((v >> shift & 0xFFF ^ 0x800) - 0x800) * 180.0 / 2048
+                 for shift in (28, 16, 4))
+
+
+def channel(deg, full):
+    """An angle as CRSF channel value, +-full degrees for 1000..2000 us."""
+    v = CRSF_MID + round(deg / full * (CRSF_2000 - CRSF_MID))
+    return max(CRSF_1000, min(CRSF_2000, v))
+
+
+def msp_packets(data):
+    """(function, payload) of each valid MSPv2 packet in data."""
+    i = 0
+    while i + 9 <= len(data):
+        if data[i:i + 2] != b"$X":
+            i += 1
+            continue
+        fn, n = struct.unpack_from("<HH", data, i + 4)
+        end = i + 8 + n
+        if end >= len(data) or crc8_dvb_s2(data[i + 3:end]) != data[end]:
+            i += 1
+            continue
+        yield fn, data[i + 8:end]
+        i = end + 1
+
+
+def radiotap_flags(f):
+    """The radiotap flags byte (0x10: FCS at the end, 0x40: bad FCS)."""
+    present, = struct.unpack_from("<I", f, 4)
+    o, w = 8, present
+    while w & (1 << 31):
+        w, = struct.unpack_from("<I", f, o)
+        o += 4
+    if not present & 2:
+        return 0
+    if present & 1:                     # TSFT, 8 bytes aligned to 8
+        o = ((o + 7) & ~7) + 8
+    return f[o]
+
+
+def espnow_frame(f):
+    """(source, sequence number, content), or None."""
+    flags = radiotap_flags(f)
+    m = f[struct.unpack_from("<H", f, 2)[0]:]
+    if flags & 0x40:
+        return None
+    if flags & 0x10:
+        m = m[:-4]
+    if len(m) < 39 or m[0] != 0xD0 or m[24:28] != b"\x7f\x18\xfe\x34":
+        return None
+    # category, OUI, 4 random bytes, then vendor elements: 0xdd, length,
+    # OUI, type 4, version, content
+    body, p = b"", m[32:]
+    while len(p) >= 7 and p[0] == 0xDD and p[1] >= 5:
+        body += p[7:2 + p[1]]
+        p = p[2 + p[1]:]
+    return m[10:16], struct.unpack_from("<H", m, 22)[0] >> 4, body
+
+
+def uid_mac(uid):
+    """A binding UID as the MAC address ELRS makes of it."""
+    return bytes([uid[0] & 0xFE]) + uid[1:6]
+
+
+def heartbeat(armed, seq):
+    """MAVLink 1 HEARTBEAT with the armed flag."""
+    # custom_mode, type 18 (onboard controller), autopilot 8 (none), base_mode,
+    # system_status 4 (active), mavlink_version
+    payload = struct.pack("<IBBBBB", 0, 18, 8, 128 if armed else 0, 4, 3)
+    body = struct.pack("<BBBBB", len(payload), seq & 0xFF, 1, 191, 0) + payload
+    crc = 0xFFFF
+    for b in body + b"\x32":            # CRC_EXTRA of HEARTBEAT
+        t = (b ^ crc) & 0xFF
+        t = (t ^ (t << 4)) & 0xFF
+        crc = ((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4)) & 0xFFFF
+    return b"\xfe" + body + struct.pack("<H", crc)
+
+
+class Dvr:
+    """Passes the switch on to PixelPilot, after the radio's delay."""
+
+    def __init__(self, target):
+        self.target = target
+        self.seq = 0
+        self.state = None
+        self.due = self.giveup = 0
+
+    def set(self, state, delay):
+        self.state = state
+        self.due = time.monotonic() + delay
+        self.giveup = self.due + 60
+        log("DVR switch: %s%s" % ("start" if state else "stop",
+                                  " in %d s" % delay if delay else ""))
+
+    def poll(self):
+        now = time.monotonic()
+        if self.state is None or now < self.due:
+            return
+        if self.send():
+            log("DVR %s sent to PixelPilot" % ("start" if self.state else "stop"))
+            self.state = None
+        elif now > self.giveup:
+            log("PixelPilot isn't listening, giving up")
+            self.state = None
+        else:
+            self.due = now + 1
+
+    def send(self):
+        """False when nothing listens there (ICMP refusal on loopback)."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            try:
+                s.connect(self.target)
+                s.send(heartbeat(self.state, self.seq))
+                time.sleep(0.01)
+                if s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+                    return False
+            except OSError:
+                return False
+        self.seq += 1
+        return True
+
+
+class Backpack:
+    def __init__(self, args):
+        self.args = args
+        self.dvr = Dvr(args.mavlink)
+        self.uid = self.load_uid()
+        self.head_seen = 0
+        self.last = (None, 0)
+        self.seq = 0
+        self.ht = False
+        self.ht_sent = 0
+        self.asks = 0
+        self.next_ask = 0
+        self.head = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.head.bind(args.head)
+        self.head.setblocking(False)
+
+    def load_uid(self):
+        try:
+            with open(self.args.uid_file) as f:
+                uid = bytes.fromhex(f.read().strip().replace(":", ""))
+            return uid_mac(uid) if len(uid) == 6 else None
+        except (OSError, ValueError):
+            return None
+
+    def handle(self, frame):
+        try:
+            parsed = espnow_frame(frame)
+        except (struct.error, IndexError):
+            return
+        if parsed is None:
+            return
+        src, seq, body = parsed
+        now = time.monotonic()
+        if self.last[0] == (src, seq) and now - self.last[1] < 1:
+            return                      # one of the radio's retransmissions
+        for fn, payload in msp_packets(body):
+            if fn in (MSP_ELRS_SET_PTR, MSP_ELRS_REQU_VTX_PKT):
+                continue                # what goggles send: our own echo
+            self.last = ((src, seq), now)
+            if src != self.uid:
+                continue
+            if fn == MSP_ELRS_SET_RECORDING_STATE and len(payload) >= 3:
+                self.dvr.set(payload[0] != 0, payload[1] | payload[2] << 8)
+            elif fn == MSP_ELRS_SET_HEAD_TRACKING and payload:
+                self.set_ht(payload[0] != 0)
+            self.asks = 0
+
+    def set_ht(self, on):
+        if on == self.ht:
+            return
+        self.ht = on
+        if on:
+            log("head tracking on")
+            self.ht_sent = 0
+            if time.monotonic() - self.head_seen > 1:
+                log("no head angles: head tracking's output isn't the backpack")
+                return                  # nor is the centre ours to change
+            try:
+                subprocess.run([HEADTRACK_INIT, "recentre"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        else:
+            log("head tracking off, %d sent" % self.ht_sent)
+
+    def transmit(self, s, fn, payload):
+        self.seq += 1
+        try:
+            s.send(espnow_packet(self.uid, self.seq, msp_command(fn, payload)))
+            return True
+        except BlockingIOError:
+            return False
+        except OSError as e:
+            if e.errno == errno.ENOBUFS:
+                return False
+            raise
+
+    def head_moved(self, s):
+        """The newest head angles, to the radio if it wants them."""
+        frame = None
+        try:
+            while True:
+                frame = self.head.recv(64)
+        except BlockingIOError:
+            pass
+        angles = gimbal_angles(frame) if frame else None
+        if angles:
+            self.head_seen = time.monotonic()
+        if not angles or not self.ht or self.uid is None:
+            return
+        if self.transmit(s, MSP_ELRS_SET_PTR, struct.pack(
+                "<HHH", *(channel(a, self.args.ht_range) for a in angles))):
+            self.ht_sent += 1
+
+    def ask_radio(self, s):
+        """After a start: does the radio want head tracking already?"""
+        now = time.monotonic()
+        if self.asks and self.uid and now >= self.next_ask:
+            self.next_ask = now + 1
+            self.asks -= 1
+            self.transmit(s, MSP_ELRS_REQU_VTX_PKT, b"")
+
+    def open(self):
+        """The interface into monitor mode on the channel, and a socket on it."""
+        i, ch = self.args.iface, str(self.args.channel)
+        for cmd in (["ip", "link", "set", i, "down"],
+                    ["iw", "dev", i, "set", "type", "monitor"],
+                    # otherbss only: after fcsfail the RTL8188FTV went deaf
+                    # until its driver was reloaded
+                    ["iw", "dev", i, "set", "monitor", "otherbss"],
+                    ["ip", "link", "set", i, "up"],
+                    # away first: mac80211 takes channel 1, its default, as set
+                    ["iw", "dev", i, "set", "channel", "6" if ch != "6" else "1"],
+                    ["iw", "dev", i, "set", "channel", ch]):
+            subprocess.run(cmd, check=True, capture_output=True, timeout=10)
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
+        try:
+            code = b"".join(struct.pack("HBBI", *op) for op in ESPNOW_FILTER)
+            buf = ctypes.create_string_buffer(code)
+            s.setsockopt(socket.SOL_SOCKET, SO_ATTACH_FILTER,
+                         struct.pack("HL", len(ESPNOW_FILTER), ctypes.addressof(buf)))
+            s.bind((i, 3))              # ETH_P_ALL
+            s.setblocking(False)
+        except BaseException:
+            s.close()
+            raise
+        return s
+
+    def in_monitor_mode(self):
+        try:
+            with open("/sys/class/net/%s/type" % self.args.iface) as f:
+                return f.read().strip() == ARPHRD_IEEE80211_RADIOTAP
+        except OSError:
+            return False
+
+    def listen(self, s):
+        check = time.monotonic() + 5
+        if self.uid is None:
+            osd_message("Backpack: set your bind phrase in the menu")
+        self.asks = 5
+        while True:
+            ready, _, _ = select.select([s, self.head], [], [], 0.2)
+            if s in ready:
+                frame, addr = s.recvfrom(4096)
+                if addr[2] != PACKET_OUTGOING:
+                    self.handle(frame)
+            if self.head in ready:
+                self.head_moved(s)
+            self.dvr.poll()
+            self.ask_radio(s)
+            if time.monotonic() > check:
+                check = time.monotonic() + 5
+                if not self.in_monitor_mode():
+                    raise OSError("%s left monitor mode" % self.args.iface)
+
+    def run(self):
+        while True:
+            try:
+                with self.open() as s:
+                    log("listening on %s, channel %d, radio %s" % (
+                        self.args.iface, self.args.channel,
+                        self.uid.hex(":") if self.uid else "not bound"))
+                    self.listen(s)
+            except (OSError, subprocess.SubprocessError) as e:
+                err = getattr(e, "stderr", None)
+                log("%s%s, trying again" % (e, ": " + err.decode().strip() if err else ""))
+                time.sleep(3)
+
+
+def address(text):
+    host, port = text.rsplit(":", 1)
+    return host, int(port)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="ExpressLRS VRX backpack on a monitor mode WiFi interface")
+    ap.add_argument("--iface", default="wlan0")
+    ap.add_argument("--channel", type=int, default=1, help="ELRS backpacks use 1 (default)")
+    ap.add_argument("--uid-file", default="/etc/backpack.uid", help="the bound radio's ID")
+    ap.add_argument("--mavlink", type=address, default=("127.0.0.1", 14550), metavar="HOST:PORT",
+                    help="PixelPilot's MAVLink port (default 127.0.0.1:14550)")
+    ap.add_argument("--head", type=address, default=("127.0.0.1", 5771), metavar="HOST:PORT",
+                    help="where gs-headtrack's gimbal frames arrive (default 127.0.0.1:5771)")
+    ap.add_argument("--ht-range", type=float, default=90.0,
+                    help="degrees to each side for full channel travel (default 90)")
+    b = Backpack(ap.parse_args())
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    b.run()
+
+
+if __name__ == "__main__":
+    main()

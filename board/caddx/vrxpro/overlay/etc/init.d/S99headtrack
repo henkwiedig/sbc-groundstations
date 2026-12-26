@@ -1,19 +1,23 @@
 #!/bin/sh
-# Head tracking: the goggles' IMU moves the gimbal on the air unit.
+# Head tracking: the goggles' IMU moves a gimbal on the air unit, or channels of
+# the ExpressLRS radio.
 #
-#   gs-headtrack         IMU -> Walksnail/Caddx GM gimbal frames, UDP 127.0.0.1:5770
-#   ar8030-xdata relay   -> ground chip host data channel -> radio
+#   gs-headtrack         IMU -> Walksnail/Caddx GM gimbal frames, UDP 127.0.0.1
+#   output "video"       :5770, ar8030-xdata relay
+#                        -> ground chip host data channel -> radio
 #                        -> air chip UART2 = the Ascent's gimbal pads, 115200
+#   output "backpack"    :5771, gs-backpack (S99backpack) -> ExpressLRS radio
 #
-# Off by default: HEADTRACK_ENABLED in /etc/default/headtrack starts it at
-# boot, and PixelPilot's System -> Head tracking switches it (enable/disable).
+# Off by default: HEADTRACK_OUTPUT in /etc/default/headtrack starts it at boot,
+# and PixelPilot's System -> Head tracking sets it (output). "backpack" runs
+# only while the ELRS backpack is on; S99backpack calls start when that changes.
 # The gyro calibrates itself at the first still moment after it starts. The
 # centre is the pilot's: put the goggles on, look ahead and press BACK (menu
 # closed), which runs "recentre".
 #
-#   start|stop|restart   start only runs when enabled
-#   enable|disable       keep the choice, then start/stop
-#   enabled              print 1 or 0
+#   start|stop|restart   start runs what is needed now and stops the rest
+#   output               print the output in use: off, video or backpack
+#   output NAME          keep the choice, then start/stop
 #   recentre             take the current head attitude as the centre
 #   status
 
@@ -22,11 +26,23 @@ XPID=/var/run/ar8030-xdata.pid
 HPID=/var/run/gs-headtrack.pid   # PixelPilot's BACK button re-centres through it
 LOG=/tmp/headtrack.log
 
-HEADTRACK_ENABLED=0
+HEADTRACK_OUTPUT=off
 HEADTRACK_MAP=pan=yaw,tilt=-roll,roll=-pitch
 HEADTRACK_MODE=0
 HEADTRACK_RATE=50
 [ -r "$CONF" ] && . "$CONF"
+BACKPACK_ENABLED=0
+[ -x /usr/bin/gs-backpack ] && [ -r /etc/default/backpack ] && . /etc/default/backpack
+
+# The output in use: "backpack" is only one while the backpack is on.
+effective() {
+	case "$HEADTRACK_OUTPUT" in
+	video)    OUTPUT=video ;;
+	backpack) [ "$BACKPACK_ENABLED" = 1 ] && OUTPUT=backpack || OUTPUT=off ;;
+	*)        OUTPUT=off ;;
+	esac
+}
+effective
 
 conf_set() {
 	if grep -q "^$1=" "$CONF" 2>/dev/null; then
@@ -39,7 +55,7 @@ conf_set() {
 # The pid file names a live process with $2 in its command line (a stale pid
 # file can name an unrelated process by now).
 running() {
-	[ -f "$1" ] && tr '\0' ' ' < "/proc/$(cat "$1")/cmdline" 2>/dev/null | grep -q "$2"
+	[ -f "$1" ] && tr '\0' ' ' 2>/dev/null < "/proc/$(cat "$1")/cmdline" | grep -q "$2"
 }
 
 # start-stop-daemon -b sends stdout/stderr to /dev/null; the exec keeps the
@@ -51,23 +67,40 @@ launch() {
 }
 
 start() {
-	if [ "$HEADTRACK_ENABLED" != 1 ]; then
-		echo "Head tracking: disabled ($CONF)"
+	case "$OUTPUT" in
+	video)    port=5770 ;;
+	backpack) port=5771 ;;
+	*)
+		echo "Head tracking: off ($CONF)"
+		stop
 		return 0
+		;;
+	esac
+	# another output than it runs with
+	if running "$HPID" gs-headtrack && ! running "$HPID" "127.0.0.1:$port "; then
+		stop
 	fi
 	printf "Starting head tracking: "
-	running "$XPID" ar8030-xdata || launch "$XPID" /usr/bin/ar8030-xdata relay
+	[ "$OUTPUT" != video ] || running "$XPID" ar8030-xdata || launch "$XPID" /usr/bin/ar8030-xdata relay
 	running "$HPID" gs-headtrack || launch "$HPID" /usr/bin/gs-headtrack \
-		--gimbal 127.0.0.1:5770 --gimbal-map "$HEADTRACK_MAP" \
+		--gimbal "127.0.0.1:$port" --gimbal-map "$HEADTRACK_MAP" \
 		--gimbal-mode "$HEADTRACK_MODE" --gimbal-rate "$HEADTRACK_RATE"
 	echo "OK"
 }
 
+# Ends the process of pid file $1, whose command line has $2, and waits for it:
+# the next gs-headtrack needs the IMU.
+end() {
+	running "$1" "$2" && kill "$(cat "$1")"
+	n=0
+	while running "$1" "$2" && [ $n -lt 30 ]; do sleep 0.1; n=$((n + 1)); done
+	rm -f "$1"
+}
+
 stop() {
 	printf "Stopping head tracking: "
-	running "$HPID" gs-headtrack && kill "$(cat "$HPID")"
-	running "$XPID" ar8030-xdata && kill "$(cat "$XPID")"
-	rm -f "$HPID" "$XPID"
+	end "$HPID" gs-headtrack
+	end "$XPID" ar8030-xdata
 	echo "OK"
 }
 
@@ -75,17 +108,20 @@ case "$1" in
 start)   start ;;
 stop)    stop ;;
 restart) stop; start ;;
-enable)
-	conf_set HEADTRACK_ENABLED 1
-	HEADTRACK_ENABLED=1
-	start
-	;;
-disable)
-	conf_set HEADTRACK_ENABLED 0
-	stop
-	;;
-enabled)
-	[ "$HEADTRACK_ENABLED" = 1 ] && echo 1 || echo 0
+output)
+	case "$2" in
+	"") echo "$OUTPUT" ;;
+	off|video|backpack)
+		conf_set HEADTRACK_OUTPUT "$2"
+		HEADTRACK_OUTPUT=$2
+		effective
+		start
+		;;
+	*)
+		echo "Usage: $0 output [off|video|backpack]"
+		exit 1
+		;;
+	esac
 	;;
 recentre|recenter)
 	if running "$HPID" gs-headtrack; then
@@ -96,12 +132,13 @@ recentre|recenter)
 	fi
 	;;
 status)
-	echo "enabled: $HEADTRACK_ENABLED"
+	echo "output: $OUTPUT"
+	[ "$OUTPUT" = "$HEADTRACK_OUTPUT" ] || echo "chosen: $HEADTRACK_OUTPUT"
 	running "$XPID" ar8030-xdata && echo "ar8030-xdata: running" || echo "ar8030-xdata: stopped"
 	running "$HPID" gs-headtrack && echo "gs-headtrack: running" || echo "gs-headtrack: stopped"
 	;;
 *)
-	echo "Usage: $0 {start|stop|restart|enable|disable|enabled|recentre|status}"
+	echo "Usage: $0 {start|stop|restart|output [off|video|backpack]|recentre|status}"
 	exit 1
 	;;
 esac

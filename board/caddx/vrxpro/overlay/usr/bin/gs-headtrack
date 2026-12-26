@@ -8,8 +8,8 @@ publishes it to the outputs asked for (none by default):
                       default); PixelPilot's MAVLink input is 127.0.0.1:14550,
                       where it shows up as mavlink.attitude.* facts
   --gimbal HOST:PORT  gimbal head tracking frames (below)
-/etc/init.d/S99headtrack runs it with --gimbal and ar8030-xdata relay when
-head tracking is enabled (off by default; PixelPilot: System -> Head tracking).
+/etc/init.d/S99headtrack runs it with --gimbal, to ar8030-xdata relay or to
+gs-backpack (off by default; PixelPilot: System -> Head tracking).
 
 Hardware (found on the board; stock reads it the same way from user space):
   - IMU: TDK ICM-40609-D (WHO_AM_I 0x3B, ICM-426xx register map) on SPI0,
@@ -31,7 +31,8 @@ CADDX mount driver use), one UDP datagram per frame:
 angles as 12-bit two's complement, 4096 per turn; CRC-16/CCITT (poly 0x1021,
 init 0) over the first 8 bytes. `ar8030-xdata relay` (ar8030-transport) on
 127.0.0.1:5770 takes these datagrams to the air unit's chip UART2, which on
-the Caddx Ascent Lite+ is the gimbal UART. The angles are relative to the
+the Caddx Ascent Lite+ is the gimbal UART. gs-backpack on 127.0.0.1:5771 passes
+the angles on to an ExpressLRS radio as channels. The angles are relative to the
 attitude when the calibration ends; SIGUSR1 re-centres (S99headtrack recentre,
 PixelPilot's BACK button with the menu closed).
 

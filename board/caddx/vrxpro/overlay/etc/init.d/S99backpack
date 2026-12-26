@@ -1,0 +1,135 @@
+#!/bin/sh
+# ELRS backpack: gs-backpack listens to the ExpressLRS radio's TX backpack on
+# the WiFi chip (monitor mode, channel 1) and starts/stops PixelPilot's DVR with
+# the radio's "DVR Rec" switch. While the radio asks for it ("HT Enable") it
+# sends the head angles of gs-headtrack back, which the radio puts on channels.
+# The chip has one radio, so normal WiFi is off
+# while this runs.
+#
+# Off by default: BACKPACK_ENABLED in /etc/default/backpack starts it at boot,
+# and PixelPilot's System -> ELRS Backpack switches it (enable/disable).
+# pixelpilot.sh reads the same setting for --mavlink-dvr-on-arm.
+#
+#   start|stop|restart   start only runs when enabled; stop leaves WiFi down
+#   enable               keep the choice, then start
+#   disable              keep the choice, then stop and bring normal WiFi back
+#   release              like disable, for a caller that sets up WiFi itself
+#   enabled              print 1 or 0
+#   phrase               read an ELRS bind phrase from stdin: its radio is ours, no other
+#   radio                print the bound radio's ID
+#   status
+
+CONF=/etc/default/backpack
+UIDFILE=/etc/backpack.uid
+PIDFILE=/var/run/gs-backpack.pid
+LOG=/tmp/backpack.log
+
+BACKPACK_ENABLED=0
+BACKPACK_IFACE=wlan0
+BACKPACK_HT_RANGE=90
+[ -r "$CONF" ] && . "$CONF"
+
+conf_set() {
+	if grep -q "^$1=" "$CONF" 2>/dev/null; then
+		sed -i "s/^$1=.*/$1=$2/" "$CONF"
+	else
+		echo "$1=$2" >> "$CONF"
+	fi
+}
+
+# The pid file names a live gs-backpack (a stale one can name an unrelated
+# process by now).
+running() {
+	[ -f "$PIDFILE" ] && tr '\0' ' ' 2>/dev/null < "/proc/$(cat "$PIDFILE")/cmdline" | grep -q gs-backpack
+}
+
+start() {
+	if [ "$BACKPACK_ENABLED" != 1 ]; then
+		echo "ELRS backpack: disabled ($CONF)"
+		return 0
+	fi
+	running && return 0
+	printf "Starting ELRS backpack: "
+	if [ ! -d "/sys/class/net/$BACKPACK_IFACE" ]; then
+		echo "no $BACKPACK_IFACE"
+		return 1
+	fi
+	ifdown "$BACKPACK_IFACE" >/dev/null 2>&1
+	# start-stop-daemon -b sends stdout/stderr to /dev/null; the exec keeps
+	# the pid it records.
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c \
+		"exec /usr/bin/gs-backpack --iface $BACKPACK_IFACE --uid-file $UIDFILE --ht-range $BACKPACK_HT_RANGE >>$LOG 2>&1"
+	echo "OK"
+}
+
+# Leaves the interface down in its normal mode.
+stop() {
+	running || { rm -f "$PIDFILE"; return 0; }
+	printf "Stopping ELRS backpack: "
+	kill "$(cat "$PIDFILE")"
+	n=0
+	while running && [ $n -lt 30 ]; do sleep 0.1; n=$((n + 1)); done
+	running && kill -9 "$(cat "$PIDFILE")"
+	rm -f "$PIDFILE"
+	ip link set "$BACKPACK_IFACE" down
+	iw dev "$BACKPACK_IFACE" set type managed
+	echo "OK"
+}
+
+# Head tracking over the backpack depends on us: let its own script start or
+# stop it. At boot that comes next anyway.
+headtrack() {
+	[ ! -x /etc/init.d/S99headtrack ] || /etc/init.d/S99headtrack start
+}
+
+release() {
+	conf_set BACKPACK_ENABLED 0
+	stop
+	headtrack
+}
+
+case "$1" in
+start)   start ;;
+stop)    stop ;;
+restart) stop; start ;;
+enable)
+	conf_set BACKPACK_ENABLED 1
+	BACKPACK_ENABLED=1
+	start
+	headtrack
+	;;
+disable)
+	was=$BACKPACK_ENABLED
+	release
+	[ "$was" = 1 ] && [ -f "/etc/network/interfaces.d/$BACKPACK_IFACE" ] &&
+		ifup "$BACKPACK_IFACE" >/dev/null 2>&1
+	exit 0
+	;;
+release) release ;;
+enabled)
+	[ "$BACKPACK_ENABLED" = 1 ] && echo 1 || echo 0
+	;;
+phrase)
+	# the UID as ELRS makes it (python/binary_configurator.py), as MAC address
+	IFS= read -r phrase
+	[ -n "$phrase" ] || { echo "ELRS backpack: no bind phrase"; exit 1; }
+	set -- $(printf '%s' "-DMY_BINDING_PHRASE=\"$phrase\"" | md5sum | cut -c1-12 | sed 's/../0x& /g')
+	printf '%02x:%02x:%02x:%02x:%02x:%02x\n' $(($1 & 0xfe)) "$2" "$3" "$4" "$5" "$6" > "$UIDFILE"
+	if running; then
+		stop
+		start
+	fi
+	;;
+radio)
+	cat "$UIDFILE" 2>/dev/null || echo "no bind phrase"
+	;;
+status)
+	echo "enabled: $BACKPACK_ENABLED"
+	echo "radio: $("$0" radio)"
+	running && echo "gs-backpack: running" || echo "gs-backpack: stopped"
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart|enable|disable|release|enabled|phrase|radio|status}"
+	exit 1
+	;;
+esac

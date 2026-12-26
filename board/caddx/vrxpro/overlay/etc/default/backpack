@@ -1,0 +1,8 @@
+# ELRS backpack (/etc/init.d/S99backpack): the goggles' WiFi chip listens to the
+# ExpressLRS radio's TX backpack, whose "DVR Rec" switch then starts and stops
+# the DVR. Normal WiFi is off while it runs. PixelPilot's System -> ELRS Backpack
+# sets BACKPACK_ENABLED; the bound radio's ID is in /etc/backpack.uid.
+BACKPACK_ENABLED=0
+BACKPACK_IFACE=wlan0
+# Head tracking: degrees to each side that move the radio's channels to the end
+BACKPACK_HT_RANGE=90

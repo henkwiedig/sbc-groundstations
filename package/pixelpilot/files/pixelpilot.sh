@@ -20,7 +20,14 @@ do
   # osd.json, where there is one (Artosyn goggles: board/common/artosyn-osd).
   DEVELOPER=""
   [ -n "$PIXELPILOT_DEVELOPER" ] && DEVELOPER="--developer"
-  /usr/bin/pixelpilot $PIXELPILOT_ARGS $FRAME_SHM $SMOOTHNESS $OSD_SIZE $DEVELOPER "$@"
+  # The ELRS backpack (S99backpack) passes the radio's DVR switch on as the armed
+  # flag of a MAVLink heartbeat. Only while it is on: a flight controller's own
+  # heartbeats would start recordings too.
+  BACKPACK_ENABLED=0
+  test -r /etc/default/backpack && . /etc/default/backpack
+  BACKPACK=""
+  [ "$BACKPACK_ENABLED" = 1 ] && BACKPACK="--mavlink-dvr-on-arm"
+  /usr/bin/pixelpilot $PIXELPILOT_ARGS $FRAME_SHM $SMOOTHNESS $OSD_SIZE $DEVELOPER $BACKPACK "$@"
   rc=$?
   if [ $rc = 2 -o $rc = 143 -o $rc = 137 ]
   then

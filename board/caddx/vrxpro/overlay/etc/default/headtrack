@@ -1,7 +1,8 @@
-# Head tracking (/etc/init.d/S99headtrack): the VRX Pro's IMU moves the
-# gimbal on the air unit's gimbal pads. PixelPilot's System -> Head tracking
-# sets HEADTRACK_ENABLED; the rest is read when it starts.
-HEADTRACK_ENABLED=0
+# Head tracking (/etc/init.d/S99headtrack): the goggles' IMU moves the gimbal on
+# the air unit's gimbal pads (video) or channels of the ExpressLRS radio
+# (backpack, while the ELRS backpack is on). PixelPilot's System -> Head tracking
+# sets HEADTRACK_OUTPUT (off, video, backpack); the rest is read when it starts.
+HEADTRACK_OUTPUT=off
 # gimbal axis = [-]roll|pitch|yaw of the IMU, or 0 to hold it centred
 # (gs-headtrack --gimbal-map); this one fits the VRX Pro's IMU mounting
 HEADTRACK_MAP=pan=yaw,tilt=-roll,roll=-pitch

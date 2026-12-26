@@ -111,10 +111,17 @@ get_aalink_value() {
     grep ^$key= "$CACHE_DIR/aalink.conf" | cut -d "=" -f 2 2>/dev/null
 }
 
+# Turning WiFi on ends the ELRS backpack, which has the same chip (VRX Pro).
+wifi_from_backpack() {
+    if [ -x /etc/init.d/S99backpack ] && [ "$(/etc/init.d/S99backpack enabled)" = 1 ]; then
+        /etc/init.d/S99backpack release
+    fi
+}
+
 # Caddx VRX Pro: the onboard RTL8188FTV ships without an antenna (the stock
 # firmware never uses it). Until the user confirms a retrofitted antenna, don't
 # let gsmenu make it transmit: no scan (probe requests), no connect, no
-# hotspot. The confirmation is the file below -- created by picking the virtual
+# hotspot, no ELRS backpack. The confirmation is the file below -- created by picking the virtual
 # network WIFI_ACK_SSID in the Networks list and entering YES, or by hand.
 # Every other build: wifi_antenna_blocked is always false.
 WIFI_ACK=/etc/gs-wifi-antenna-ack
@@ -1548,7 +1555,23 @@ case "$@" in
     # Head tracking -- only on boards that ship /usr/bin/gs-headtrack (VRX
     # Pro); PixelPilot hides the row elsewhere.
     "get gs system headtrack")
-        /etc/init.d/S99headtrack enabled
+        values="off\nvideo link\x1fMoves a gimbal on the drone's air unit."
+        case "$(/etc/init.d/S99headtrack output)" in
+            video)    echo "video link" ;;
+            backpack) echo "ELRS backpack" ;;
+            *)        echo "off" ;;
+        esac
+        [ -x /etc/init.d/S99backpack ] && [ "$(/etc/init.d/S99backpack enabled)" = 1 ] &&
+            values="$values\nELRS backpack\x1fMoves channels of your ExpressLRS radio, while its HT Enable is on."
+        emit_values "$values"
+        ;;
+    # ELRS backpack -- only on boards that ship /usr/bin/gs-backpack (VRX
+    # Pro); PixelPilot hides the row elsewhere.
+    "get gs system backpack")
+        /etc/init.d/S99backpack enabled
+        ;;
+    "get gs system backpack_radio")
+        /etc/init.d/S99backpack radio
         ;;
     "get gs system gs_live_colortrans")
         . /etc/default/pixelpilot
@@ -1808,10 +1831,26 @@ EOF
         gs-fan set pct "$5"
         ;;
     "set gs system headtrack"*)
+        case "$5" in
+            "video link")    /etc/init.d/S99headtrack output video ;;
+            "ELRS backpack") /etc/init.d/S99headtrack output backpack ;;
+            *)               /etc/init.d/S99headtrack output off ;;
+        esac
+        ;;
+    # PixelPilot leaves the phrase in this file: not on a command line, which it
+    # would log.
+    "set gs system backpack_phrase"*)
+        /etc/init.d/S99backpack phrase < /run/backpack.phrase
+        rc=$?
+        rm -f /run/backpack.phrase
+        exit $rc
+        ;;
+    "set gs system backpack"*)
         if [ "$5" = "on" ]; then
-            /etc/init.d/S99headtrack enable
+            wifi_antenna_blocked && wifi_antenna_refuse
+            /etc/init.d/S99backpack enable
         else
-            /etc/init.d/S99headtrack disable
+            /etc/init.d/S99backpack disable
         fi
         ;;
     "set gs system gs_live_colortrans"*)
@@ -2043,6 +2082,7 @@ EOF
             wifi_antenna_refuse
         fi
         wifi_antenna_blocked && wifi_antenna_refuse
+        wifi_from_backpack
         # Save/update this network in the persistent multi-network conf
         wpa_conf_update_network "$SSID" "$PASSWORD"
         # Tear down hotspot if active
@@ -2090,6 +2130,7 @@ EOF
         [ ! -d /sys/class/net/wlan0 ] && exit 0
         if [ "$5" = "on" ]; then
             wifi_antenna_blocked && wifi_antenna_refuse
+            wifi_from_backpack
             # Tear down hotspot if active
             if [ -f /etc/wpa_supplicant.hotspot.conf ]; then
                 ifdown wlan0 2>/dev/null || true
@@ -2108,6 +2149,7 @@ EOF
         [ ! -d /sys/class/net/wlan0 ] && exit 0
         if [ "$5" = "on" ]; then
             wifi_antenna_blocked && wifi_antenna_refuse
+            wifi_from_backpack
             [ -f /etc/wpa_supplicant.hotspot.conf ] && ip addr show wlan0 2>/dev/null | grep -q "inet " && exit 0  # already on, nothing to do
             ifdown wlan0 2>/dev/null || true
             rm -f /etc/network/interfaces.d/wlan0
