@@ -1,0 +1,60 @@
+#!/bin/sh
+# hdzero-rx [VTX frequency in MHz] [seconds]: HDZero 720p60 from the internal AIC8800D80 WiFi chip on HDMI.
+# Default 5658 = R1. Ctrl-C ends it. Stops PixelPilot and takes over wlan0 while it runs.
+DIR=${HDZERO_RX_DIR:-/usr/share/hdzero-rx}; [ -e "$DIR/live3.bin" ] || DIR=$(dirname "$(readlink -f "$0")")
+VIEW=$(command -v hzview || echo "$DIR/hzview")
+FREQ=${1:-5658}; SEC=${2:-0}; LOG=/tmp/hdzero-rx.log
+HOST=fe2c0000.mmc; DRV=/sys/bus/platform/drivers/dwmmc_rockchip
+CPU=/sys/devices/system/cpu
+# nearest WiFi channel; the decoder is told the rest
+case "$FREQ$SEC" in *[!0-9]*) echo "usage: hdzero-rx [MHz] [seconds]"; exit 1;; esac
+CH=; OFF=5
+for c in 100 104 108 112 116 120 124 128 132 136 140 144 149 153 157 161 165 169 173 177; do
+	o=$((FREQ - 5000 - 5 * c)); a=${o#-}; [ "$a" -lt "${OFF#-}" ] && { OFF=$o; CH=$c; }
+done
+[ -n "$CH" ] || { echo "no WiFi channel within 4 MHz of $FREQ MHz"; exit 1; }
+# one receiver (this or analog-rx) at a time, from the first chip restart to the last one: a second start would reset the chip under the first
+PIDF=/tmp/analog-rx.pid; P=$(cat $PIDF 2>/dev/null)
+if pidof hzview aicview >/dev/null || { [ -n "$P" ] && grep -q -e analog-rx -e hdzero-rx "/proc/$P/cmdline" 2>/dev/null; }; then echo "a receiver is already running"; exit 1; fi
+echo $$ > $PIDF
+# for tests with an unpatched image: a patched module next to this script is mounted over the installed one
+KO=/lib/modules/$(uname -r)/extra/aic8800_fdrv/aic8800_fdrv.ko
+if [ -e "$DIR/aic8800_fdrv.ko" ]; then grep -q aic8800_fdrv.ko /proc/mounts && umount "$KO"; mount --bind "$DIR/aic8800_fdrv.ko" "$KO"; fi
+
+reload_chip() { # power cycles the chip, gives it fresh firmware
+	timeout 15 rmmod aic8800_fdrv; timeout 15 rmmod aic8800_bsp
+	# never cut the chip off while something still uses the driver: that hangs the kernel
+	if grep -q "^aic8800" /proc/modules; then echo "WiFi driver is still in use, chip not restarted" >&2; return 1; fi
+	echo $HOST > $DRV/unbind; sleep 1; echo $HOST > $DRV/bind; sleep 2
+	timeout 20 modprobe aic8800_bsp; timeout 20 modprobe aic8800_fdrv; sleep 2
+}
+# full speed: with changing CPU or memory clocks or deep idle the decoder falls behind. Remembers the old values in OLD
+OLD=
+set_() { [ -w "$1" ] || return; OLD="$1=$(cat "$1") $OLD"; echo "$2" > "$1"; }
+cleanup() {
+	trap - EXIT; trap : INT TERM HUP   # not '': PixelPilot would inherit it and could not be stopped any more
+	[ -n "$V" ] && kill -INT "$V" 2>/dev/null && wait "$V"
+	# the stream must end before the chip restarts; a stop that came before the stream started is lost, so say it again
+	i=0; while [ -n "$S" ] && grep -q start.py "/proc/$S/cmdline" 2>/dev/null && [ $i -lt 30 ]; do
+		sleep 0.5; i=$((i + 1)); [ $i -gt 3 ] && { echo stop > /dev/aiciq; } 2>/dev/null; done
+	for o in $OLD; do echo "${o#*=}" > "${o%%=*}"; done
+	reload_chip >/dev/null 2>&1; ifdown -f wlan0 >/dev/null 2>&1; ifup wlan0 >/dev/null 2>&1 &
+	# wait for it: the next receiver must see it running, or it would not start it again
+	if [ -n "$PP" ]; then /etc/init.d/S99pixelpilot start; for i in 1 2 3 4 5 6; do pidof pixelpilot >/dev/null && break; sleep 0.5; done; fi
+	rm -f $PIDF; exit "$1"
+}
+trap 'cleanup $?' EXIT; trap 'cleanup 0' INT TERM HUP
+
+if pidof pixelpilot >/dev/null; then PP=1; /etc/init.d/S99pixelpilot stop; sleep 1; fi
+reload_chip >/dev/null || exit 1
+kill $(pidof wpa_supplicant) 2>/dev/null; sleep 0.5
+ip link set wlan0 down; iw dev wlan0 set type monitor; ip link set wlan0 up
+iw dev wlan0 set channel "$CH" HT20 || { echo "cannot set channel $CH"; exit 1; }
+[ -e /dev/aiciq ] || { echo "no /dev/aiciq: the driver is not patched"; exit 1; }
+set_ $CPU/cpufreq/policy0/scaling_governor performance
+set_ /sys/class/devfreq/dmc/governor performance
+for s in $CPU/cpu[0-9]*/cpuidle/state1/disable; do set_ "$s" 1; done
+F0=${OFF}e6 "$VIEW" /dev/aiciq "$SEC" 2> $LOG & V=$!
+sleep 0.7; kill -0 $V 2>/dev/null || { cat $LOG; exit 1; }
+python3 "$DIR/start.py" "$DIR/live3.bin" $V & S=$!; wait $S || exit 1
+wait $V; V=

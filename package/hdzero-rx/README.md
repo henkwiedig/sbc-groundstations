@@ -1,0 +1,51 @@
+# hdzero-rx (experimental)
+
+Receives HDZero digital 5.8 GHz FPV video (720p60) with the **internal AIC8800D80 WiFi chip** of the RunCam WiFiLink and
+shows it on HDMI. Off by default (`BR2_PACKAGE_HDZERO_RX`). State 2026-12-27: live colour picture at 60 fps on the bench
+with one RunCam and one VTX, 70 s without a missed frame.
+
+    hdzero-rx [VTX frequency in MHz] [seconds]     # default 5658 = R1. Ctrl-C ends it.
+
+PixelPilot is stopped and wlan0 is not usable as WiFi while it runs; both come back afterwards. Only one of `hdzero-rx`
+and `analog-rx` can run at a time. The VTX must be within 4 MHz of a WiFi channel (5660, 5680, ... 5765, 5785, 5805 ...);
+only R1 is tested. `kill -USR1 $(pidof hzview)` writes the picture to /tmp/hzsnap.yuv (960x720 NV16).
+Log: /tmp/hdzero-rx.log.
+
+## How it works
+
+1. `files/start.py` loads `chip/live3.bin` into the chip's RAM and starts it, as in `../analog-rx`. Nothing is flashed.
+2. `chip/live3.c` records IQ without a gap at 45.28 MS/s and sends it as 3+3 bit samples, 34.7 MB/s. It needs 339 of the
+   362 us it has per half of the ring. 4+4 bit samples (46 MB/s) are at the limit of SDIO and lose packets under load.
+3. The driver patch of `../analog-rx` passes the packets to `/dev/aiciq`.
+4. `src/hzview.c` + `src/dec.h`: core 1 resamples to 27 MS/s, core 2 does FFT, sync, channel and bits, core 3 (helped by
+   core 0) the picture, which goes to three buffers on a DRM plane. Load about 17/85/85/86 % + 48 % for the helper.
+
+The video has no error correction, so doubtful bits are repaired: a block with a doubtful sign bit is also decoded with
+that bit turned, and the version that fits its neighbours or the last picture wins; doubtful detail bits count only with
+their probability. On a recording: wrong luma blocks 4.8 -> 3.0 %, clearly visible ones 1.6 -> 0.6 %. Live, 30 to 47 % of
+the block rows skip the repair because there is not enough CPU time.
+
+Other open HDZero decoders: [fpvDROID](https://github.com/Auburn/fpvDROID) and the history of
+[kepyur](https://github.com/gilankpam/kepyur), both for an RTL8812BU as SDR.
+
+Rebuild the chip code with `chip/build.sh` (arm-none-eabi-gcc).
+
+Viewer settings (environment): `hzview file` plays a recording of the packets, `NODRM=1` without screen, `FAST=1` not in
+real time, `DUMP=file` writes the pictures, `REP=0 SOFT=0` without repair, `LATE` `LAGP` when to skip it, `F0` signal
+centre in Hz, `A43=1` 4:3 picture.
+
+## Learned the hard way
+
+- The memory clock matters as much as the CPU clock: at 528-780 MHz (`dmc_ondemand`) everything is about 1.4 times
+  slower. The launcher sets CPU and memory to full speed, turns deep idle off and restores all of it.
+- The driver threads are real-time priority 1 and interrupt the decoder; its two critical stages run at 2. Do not pin the
+  driver threads to core 0: 5 % of the packets are lost then.
+- Wake the next thread for every 8 symbols, not for each one.
+
+## Open
+
+- Range, weak signals, other channels and the delay from camera to screen are not measured.
+- Up to about 30 packets are lost, most of them at the start of the stream. The chip reaches about 71 C.
+- Before the priority fix one session was stuck at 53-58 fps with constant restarts; not seen since, cause not found.
+- 720p60 only. No OSD, no menu entry, no recording.
+- The package builds in Buildroot, but was only run from RAM so far, not from a flashed image.

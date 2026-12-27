@@ -1,0 +1,9 @@
+config BR2_PACKAGE_HDZERO_RX
+	bool "hdzero-rx (experimental)"
+	depends on BR2_PACKAGE_AIC8800
+	select BR2_PACKAGE_LIBDRM
+	help
+	  Receives HDZero digital 5.8 GHz FPV video (720p60) with the
+	  internal AIC8800D80 WiFi chip and shows it on HDMI. Also
+	  patches the aic8800 driver. Needs python3 on the target.
+	  See package/hdzero-rx/README.md.
