@@ -19,6 +19,7 @@ define HDZERO_RX_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(HDZERO_RX_PKGDIR)/files/hdzero-rx $(TARGET_DIR)/usr/bin/hdzero-rx
 	$(INSTALL) -D -m 0644 $(HDZERO_RX_PKGDIR)/files/start.py $(TARGET_DIR)/usr/share/hdzero-rx/start.py
 	$(INSTALL) -D -m 0644 $(HDZERO_RX_PKGDIR)/chip/live3.bin $(TARGET_DIR)/usr/share/hdzero-rx/live3.bin
+	$(INSTALL) -D -m 0644 $(HDZERO_RX_PKGDIR)/chip/live4.bin $(TARGET_DIR)/usr/share/hdzero-rx/live4.bin
 endef
 
 $(eval $(generic-package))

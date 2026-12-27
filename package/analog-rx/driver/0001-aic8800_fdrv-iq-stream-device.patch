@@ -1,20 +1,125 @@
 aic8800_fdrv: hand IQ stream packets (type 0x1f) to user space through /dev/aiciq
 
-Only used by the analog-rx package. Reading gives whole 23552-byte packets; writing or
+Only used by the analog-rx and hdzero-rx packages. Reading gives whole 23552-byte packets; writing or
 closing the device makes the chip code stop. While IQ data arrives, a pending command is
 not timed out, because the start command is answered only when the stream ends.
 
+While a stream runs, the interrupt work fetches the packets back to back at real-time priority
+(aiciq_direct=0 turns that off).
+
 --- a/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/aicwf_sdio.c
 +++ b/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/aicwf_sdio.c
-@@ -2776,6 +2776,7 @@
+@@ -2776,6 +2776,109 @@
  
  #define SDIO_OTHER_INTERRUPT (0x1ul << 7)
  
++/*
++ * IQ stream: the normal way takes one interrupt, two thread switches and two copies per packet, about 190 us
++ * in which the bus is idle. While stream packets arrive, stay here and fetch them back to back into the buffers
++ * of /dev/aiciq. Leaves when the stream pauses or ends, or when somebody else wants the bus.
++ */
 +void aiciq_check_stop(void);
++bool aiciq_stopping(void);
++u8 *aiciq_slot(void);
++void aiciq_slot_done(const u8 *p);
++#define AICIQ_BLOCKS 46
++static unsigned long aiciq_fast, aiciq_polls, aiciq_enter, aiciq_read_us, aiciq_gap_us, aiciq_gap_max;
++module_param(aiciq_fast, ulong, 0644);
++module_param(aiciq_polls, ulong, 0644);
++module_param(aiciq_enter, ulong, 0644);
++module_param(aiciq_read_us, ulong, 0644);
++module_param(aiciq_gap_us, ulong, 0644);
++module_param(aiciq_gap_max, ulong, 0644);
++static bool aiciq_direct = true;
++module_param(aiciq_direct, bool, 0644);
++
++static void aiciq_other(struct aic_sdio_dev *sdiodev, const u8 *p)
++{
++#ifdef CONFIG_PREALLOC_RX_SKB
++	struct rx_buff *b = aicwf_prealloc_rxbuff_alloc(&sdiodev->rx_priv->rxbuff_lock);
++
++	if (!b)
++		return;
++	memcpy(b->data, p, AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE);
++	b->len = AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE;
++	b->start = b->read = b->data;
++	b->end = b->data + b->len;
++#else
++	struct sk_buff *b = __dev_alloc_skb(AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE, GFP_KERNEL);
++
++	if (!b)
++		return;
++	memcpy(b->data, p, AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE);
++	b->len = AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE;
++#endif
++	aicwf_sdio_enq_rxpkt(sdiodev, b);
++	complete(&sdiodev->bus_if->busrx_trgg);
++}
++
++/* st: status that announced a packet. Returns a status the normal way has to handle, or 0 */
++static u8 aiciq_direct_rx(struct aic_sdio_dev *sdiodev, u8 st)
++{
++	struct mmc_host *host = sdiodev->func->card->host;
++	ktime_t t = ktime_get(), t0;
++	bool fifo = false, first = true;
++	int tries = 0;
++	unsigned long d;
++	u8 *p;
++
++	while (1) {
++		if (st == AICIQ_BLOCKS && (p = aiciq_slot())) {
++			t0 = ktime_get();
++			if (first)
++				aiciq_enter++;
++			else {
++				d = ktime_us_delta(t0, t);
++				aiciq_gap_us += d;
++				if (d > aiciq_gap_max)
++					aiciq_gap_max = d;
++			}
++			first = false;
++			st = 0;
++			if (sdio_readsb(sdiodev->func, p, sdiodev->sdio_reg.rd_fifo_addr, AICIQ_BLOCKS * SDIOWIFI_FUNC_BLOCKSIZE)) {
++				sdio_err("stream read failed\n");
++				break;
++			}
++			if (p[2] != 0x1f || p[3]) {
++				aiciq_other(sdiodev, p);
++				break;
++			}
++			aiciq_slot_done(p);
++			tries = 0;
++			t = ktime_get();
++			aiciq_read_us += ktime_us_delta(t, t0);
++			aiciq_fast++;
++			if (!fifo) {
++				sched_set_fifo(current);
++				fifo = true;
++			}
++		} else if (st) {
++			break;
++		}
++		if (aiciq_stopping() || waitqueue_active(&host->wq) || sdiodev->bus_if->state == BUS_DOWN_ST ||
++		    ktime_us_delta(ktime_get(), t) > 20000)
++			break;
++		aiciq_polls++;
++		if (aicwf_sdio_readb(sdiodev, sdiodev->sdio_reg.misc_int_status_reg, &st)) {
++			st = 0;
++			break;
++		}
++		if (!st)
++			if (++tries > 2)	/* the next packet is usually there at once when the chip is behind */
++				usleep_range(10, 20);
++	}
++	if (fifo)
++		sched_set_normal(current, 0);
++	return st;
++}
++
  void aicwf_sdio_hal_irqhandler(struct sdio_func *func)
  {
  	struct aicwf_bus *bus_if = dev_get_drvdata(&func->dev);
-@@ -2796,6 +2797,7 @@
+@@ -2796,6 +2899,7 @@
  	}
  
  	//AICWFDBG(LOGDEBUG, "fdrv %s enter \r\n", __func__);
@@ -22,9 +127,18 @@ not timed out, because the start command is answered only when the stream ends.
      rwnx_wakeup_lock(sdiodev->rwnx_hw->ws_irqrx);
  
  
+@@ -2855,6 +2959,8 @@
+             sdio_err("ret=%d, intstatus=%x\r\n",ret, intstatus);
+             return;
+         } while (1);
++        if (intstatus == AICIQ_BLOCKS && aiciq_direct && aiciq_slot())
++            intstatus = aiciq_direct_rx(sdiodev, intstatus);
+         if (intstatus & SDIO_OTHER_INTERRUPT) {
+             u8 int_pending;
+             ret = aicwf_sdio_readb(sdiodev, sdiodev->sdio_reg.sleep_reg, &int_pending);
 --- a/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/aicwf_txrxif.c
 +++ b/src/SDIO/driver_fw/driver/aic8800/aic8800_fdrv/aicwf_txrxif.c
-@@ -281,6 +281,126 @@
+@@ -281,6 +281,174 @@
  #endif
  #endif
  
@@ -34,7 +148,8 @@ not timed out, because the start command is answered only when the stream ends.
 +#include <linux/vmalloc.h>
 +#define AICIQ_PKT 23552
 +#define AICIQ_N 64
-+static u8 *aiciq_buf;
++static u8 *aiciq_buf[AICIQ_N + 1];	/* pages the SDIO controller can write to; the last one takes packets nobody wants */
++#define AICIQ_ORDER get_order(AICIQ_PKT)
 +static unsigned int aiciq_w, aiciq_r, aiciq_lost;
 +static unsigned long aiciq_last;
 +static bool aiciq_open_flag;
@@ -54,7 +169,7 @@ not timed out, because the start command is answered only when the stream ends.
 +		if (wait_event_interruptible(aiciq_wq, r != smp_load_acquire(&aiciq_w)))
 +			return -ERESTARTSYS;
 +	}
-+	if (copy_to_user(b, aiciq_buf + (r % AICIQ_N) * AICIQ_PKT, AICIQ_PKT))
++	if (copy_to_user(b, aiciq_buf[r % AICIQ_N], AICIQ_PKT))
 +		return -EFAULT;
 +	smp_store_release(&aiciq_r, r + 1);
 +	return AICIQ_PKT;
@@ -78,7 +193,7 @@ not timed out, because the start command is answered only when the stream ends.
 +	int ret = 0;
 +
 +	mutex_lock(&m);
-+	if (aiciq_open_flag || !aiciq_buf) {
++	if (aiciq_open_flag) {
 +		ret = -EBUSY;
 +	} else {
 +		aiciq_r = smp_load_acquire(&aiciq_w);
@@ -102,12 +217,30 @@ not timed out, because the start command is answered only when the stream ends.
 +static struct miscdevice aiciq_dev = { .minor = MISC_DYNAMIC_MINOR, .name = "aiciq", .fops = &aiciq_fops };
 +static bool aiciq_reg;
 +
++static void aiciq_free(void)
++{
++	int i;
++
++	for (i = 0; i <= AICIQ_N; i++) {
++		if (aiciq_buf[i])
++			free_pages((unsigned long)aiciq_buf[i], AICIQ_ORDER);
++		aiciq_buf[i] = NULL;
++	}
++}
++
 +void aiciq_init(void)
 +{
++	int i;
++
 +	aiciq_last = jiffies - 60 * HZ;
-+	aiciq_buf = vzalloc(AICIQ_N * AICIQ_PKT);
-+	if (aiciq_buf)
-+		aiciq_reg = !misc_register(&aiciq_dev);
++	for (i = 0; i <= AICIQ_N; i++) {
++		aiciq_buf[i] = (u8 *)__get_free_pages(GFP_KERNEL, AICIQ_ORDER);
++		if (!aiciq_buf[i]) {
++			aiciq_free();
++			return;
++		}
++	}
++	aiciq_reg = !misc_register(&aiciq_dev);
 +}
 +
 +void aiciq_exit(void)
@@ -115,8 +248,7 @@ not timed out, because the start command is answered only when the stream ends.
 +	if (aiciq_reg)
 +		misc_deregister(&aiciq_dev);
 +	aiciq_reg = false;
-+	vfree(aiciq_buf);
-+	aiciq_buf = NULL;
++	aiciq_free();
 +}
 +
 +/* the start command is answered only when the stream ends: keep waiting while data arrives */
@@ -132,26 +264,56 @@ not timed out, because the start command is answered only when the stream ends.
 +		msleep(400);
 +}
 +
++/* Direct receive, called in the SDIO interrupt work: where the next packet goes; NULL = no stream, use the normal way */
++u8 *aiciq_slot(void)
++{
++	if (!aiciq_reg || !time_before(jiffies, READ_ONCE(aiciq_last) + HZ / 10 + 1))
++		return NULL;
++	if (!smp_load_acquire(&aiciq_open_flag) || aiciq_w - smp_load_acquire(&aiciq_r) >= AICIQ_N)
++		return aiciq_buf[AICIQ_N];
++	return aiciq_buf[aiciq_w % AICIQ_N];
++}
++
++void aiciq_slot_done(const u8 *p)
++{
++	WRITE_ONCE(aiciq_last, jiffies);
++	if (p == aiciq_buf[AICIQ_N]) {
++		if (smp_load_acquire(&aiciq_open_flag))
++			aiciq_lost++;
++		return;
++	}
++	smp_store_release(&aiciq_w, aiciq_w + 1);
++	wake_up_interruptible(&aiciq_wq);
++}
++
++bool aiciq_stopping(void)
++{
++	return atomic_read(&aiciq_stop);
++}
++
++/* the first packets of a stream come the normal way, through the driver's receive thread */
 +static void aiciq_rx(const u8 *p, u32 n)
 +{
 +	unsigned int w = aiciq_w;
 +
-+	WRITE_ONCE(aiciq_last, jiffies);
-+	if (!aiciq_buf || n < AICIQ_PKT || !smp_load_acquire(&aiciq_open_flag))
++	if (!aiciq_reg || n < AICIQ_PKT)
 +		return;
-+	if (w - smp_load_acquire(&aiciq_r) >= AICIQ_N) {
-+		aiciq_lost++;
-+		return;
++	if (smp_load_acquire(&aiciq_open_flag)) {
++		if (w - smp_load_acquire(&aiciq_r) >= AICIQ_N) {
++			aiciq_lost++;
++		} else {
++			memcpy(aiciq_buf[w % AICIQ_N], p, AICIQ_PKT);
++			smp_store_release(&aiciq_w, w + 1);
++			wake_up_interruptible(&aiciq_wq);
++		}
 +	}
-+	memcpy(aiciq_buf + (w % AICIQ_N) * AICIQ_PKT, p, AICIQ_PKT);
-+	smp_store_release(&aiciq_w, w + 1);
-+	wake_up_interruptible(&aiciq_wq);
++	smp_store_release(&aiciq_last, jiffies);	/* last: opens the direct way, which writes the same buffers */
 +}
 +
  int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
  {
  #ifdef AICWF_SDIO_SUPPORT
-@@ -313,6 +433,11 @@
+@@ -313,6 +481,11 @@
  			data = buffer->read;
  			pkt_len = (*data | (*(data + 1) << 8));
  
@@ -163,7 +325,7 @@ not timed out, because the start command is answered only when the stream ends.
  			if ((data[2] & SDIO_TYPE_CFG) != SDIO_TYPE_CFG) { // type : data
  				aggr_len = pkt_len + RX_HWHRD_LEN;
  
-@@ -386,6 +511,10 @@
+@@ -386,6 +559,10 @@
  			data = skb->data;
  			pkt_len = (*skb->data | (*(skb->data + 1) << 8));
  

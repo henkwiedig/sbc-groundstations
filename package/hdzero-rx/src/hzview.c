@@ -1,4 +1,4 @@
-// hzview SOURCE [seconds]: live HDZero 720p60 from the 3+3 bit stream of chip/live3.c (45.28 MS/s) on HDMI. SOURCE: /dev/aiciq or a recording.
+// hzview SOURCE [seconds]: live HDZero 720p60 from the 4+4 bit stream of chip/live4.c (45.28 MS/s; BITS=3: 3+3 bit, live3.c) on HDMI. SOURCE: /dev/aiciq or a recording.
 // Threads: read (core 0) -> resample (1) -> FFT, sync, bits (2) -> picture (3); one more waits for the screen refresh.
 #define _GNU_SOURCE
 #include "dec.h"
@@ -7,7 +7,8 @@
 #include <semaphore.h>
 #include <stdatomic.h>
 #define PKT 23552
-#define PS 30720                       // samples per packet
+#define PSMAX 30720
+static int PS = 23040;                 // samples per packet: 23040 with 4+4 bit, 30720 with 3+3 bit (BITS=3)
 #define NRP 256                         // packets in the sample ring, 174 ms
 #define W 960
 #define H 720
@@ -26,7 +27,7 @@ static void *reader(void *x) { (void)x; setcore(0, 10); static uint8_t pk[PKT] _
   while (!LD_(done)) {
     if (!file) { struct pollfd p = {fd, POLLIN, 0}; const int r = poll(&p, 1, 1000); if (r <= 0) { if (!r && any) { fprintf(stderr, "stream stopped\n"); break; } continue; } }
     const ssize_t r = read(fd, pk, PKT); if (r != PKT) { if (file) break; if (errno == EINTR || errno == EAGAIN) continue; perror("read"); break; }
-    uint32_t ch; memcpy(&ch, pk + 23048, 4); if (!any) { first = ch; any = 1; w0 = now(CLOCK_MONOTONIC); } const long n = (uint32_t)(ch - first) / 60; if (n <= last || n > last + 100000) continue; lost += n - last - 1; npkt++;
+    uint32_t ch; memcpy(&ch, pk + 23048, 4); if (!any) { first = ch; any = 1; w0 = now(CLOCK_MONOTONIC); } const long n = (uint32_t)(ch - first) / (PS / 512); if (n <= last || n > last + 100000) continue; lost += n - last - 1; npkt++;
     if (file) { if (!fast) { const double due = w0 + n * PS / 45.28e6, t = now(CLOCK_MONOTONIC); if (t < due) usleep((due - t) * 1e6); } while (n - LD_(rtail) > NRP - 20 && !LD_(done)) usleep(500); }
     for (long k = last + 1 > n - NRP ? last + 1 : n - NRP; k < n; k++) rtag[k % NRP] = ~0u;
     memcpy(raw[n % NRP], pk, PKT); rtag[n % NRP] = n; last = n; ST_(rhead, n + 1); sem_post(&sraw); }
@@ -44,7 +45,7 @@ static int npost; // wake the next stage for every 8 symbols, or before going to
 static int need(double t) { // samples up to t + a symbol present? unpack, wait if needed
   const long k = ((long)t + 1024 * 2 + 64) / PS; while (have <= k) { while (LD_(rhead) <= have) { if (LD_(done)) return 0; FLUSHQ(); waits(&sraw); }
     if (LD_(rhead) - have > NRP - 8) return -1; const long s = have % NRP, o = have % RP * PS;
-    if (rtag[s] == (uint32_t)have) unpack3(raw[s] + 4, SI + o, SQ + o, PS); else { memset(SI + o, 0, PS); memset(SQ + o, 0, PS); }
+    if (rtag[s] == (uint32_t)have) (BITS == 4 ? unpack4 : unpack3)(raw[s] + 4, SI + o, SQ + o, PS), dcmeas(SI + o, SQ + o, PS); else { memset(SI + o, 0, PS); memset(SQ + o, 0, PS); }
     if (!o) { memcpy(SI + RS, SI, 4096); memcpy(SQ + RS, SQ, 4096); } have++; ST_(rtail, have); }
   return 1; }
 static void window(double t, hf *re, hf *im) { long b = (long)t - 16, m = b / RS * RS; resample_real(SI, SQ, t - m, re, im); }
@@ -121,7 +122,7 @@ static void *sync_(void *x_) { (void)x_; setcore(2, RT); static Sym s[2], e; sta
   if (F) ENDF(); atomic_store(&done, 3); POSTP(); return 0; }
 // ---- picture
 // repair: a block with a doubtful sign bit is also decoded with that bit turned; the version that fits the neighbours or the last picture wins
-static int REP = 1; static uint8_t Y[H * W + 32], C[H * W + 32]; static int LATE = 6, LAGP = 6; static volatile long ncheap; static int THR = 12, NT_ = 1; static float WP = .25f, WMIN = 1, WMAX = .25f, EASY = 5, KEEP = 1.2f; static volatile long nflag, nturn, nkeep, ncand;
+static int REP = 1; static uint8_t Y[H * W + 32], C[H * W + 32]; static int LATE = 6, LAGP = 8; static volatile long ncheap; static int THR = 12, NT_ = 1; static float WP = .25f, WMIN = 1, WMAX = .25f, EASY = 5, KEEP = 1.2f; static volatile long nflag, nturn, nkeep, ncand;
 #define ABS8(a, b) vaddlvq_u8(vabdq_u8(a, b))
 static float cost(const uint8_t *p, const uint8_t *q, const uint8_t *top, const uint8_t *left, float *sp) { // p: 8x8 candidate, q: 8x8 of the last picture
   const float t = (ABS8(vld1q_u8(p), vld1q_u8(q)) + ABS8(vld1q_u8(p + 16), vld1q_u8(q + 16)) + ABS8(vld1q_u8(p + 32), vld1q_u8(q + 32)) + ABS8(vld1q_u8(p + 48), vld1q_u8(q + 48))) / 64.f; float s = 0; int n = 0;
@@ -165,10 +166,10 @@ static volatile sig_atomic_t grab; static void ongrab(int s) { (void)s; grab = 1
 static void saveraw(void) { static uint8_t c[200][PKT]; int m = 0; const long h = LD_(rhead); for (long n = h > 200 ? h - 200 : 0; n < h; n++) if (rtag[n % NRP] == (uint32_t)n) memcpy(c[m++], raw[n % NRP], PKT); // copy first: the ring goes on
   FILE *o = fopen("/tmp/hzraw.tmp", "wb"); if (!o) return; fwrite(c, PKT, m, o); fclose(o); rename("/tmp/hzraw.tmp", "/tmp/hzraw.bin"); }
 static void level(float *mean, float *clip) { // of the newest packet: mean of |I|, |Q| in steps of 1..7, and how many are at the limit
-  static int8_t a[PS + 64], b[PS + 64]; long m = 0, c = 0; const long h = LD_(rhead); if (!h) { *mean = *clip = 0; return; } unpack3(raw[(h - 1) % NRP] + 4, a, b, PS); for (int i = 0; i < PS; i++) { const int x = abs(a[i]), y = abs(b[i]); m += x + y; c += (x >= 7) + (y >= 7); } *mean = m / (2.f * PS); *clip = 50.f * c / PS; }
+  static int8_t a[PSMAX + 64], b[PSMAX + 64]; const int f4 = BITS == 4; long m = 0, c = 0; const long h = LD_(rhead); if (!h) { *mean = *clip = 0; return; } (f4 ? unpack4 : unpack3)(raw[(h - 1) % NRP] + 4, a, b, PS); for (int i = 0; i < PS; i++) { const int x = abs(a[i]), y = abs(b[i]); m += x + y; c += (x >= (f4 ? 15 : 7)) + (y >= (f4 ? 15 : 7)); } *mean = m / (f4 ? 4.f : 2.f) / PS; *clip = 50.f * c / PS; }
 int main(int argc, char **argv) { const char *src = argc > 1 ? argv[1] : "/dev/aiciq"; const double lim = argc > 2 ? atof(argv[2]) : 0; file = strncmp(src, "/dev/", 5) != 0; nodrm = getenv("NODRM") != 0; fast = getenv("FAST") != 0; if (getenv("F0")) F0 = atof(getenv("F0")); if (getenv("FC")) FC = atof(getenv("FC")); if (getenv("DUMP")) dump = fopen(getenv("DUMP"), "wb"); if (getenv("A43")) wide = 0;
 #define EV(n, v) if (getenv(n)) v = atof(getenv(n))
-  EV("C1", C1); EV("C2", C2); EV("PRE", PRE); EV("OKT", OKT); EV("SPT", SPT); EV("REP", REP); EV("RT", RT); if (file) RT = 0; EV("LATE", LATE); EV("LAGP", LAGP); if (file) LAGP = 1 << 30; EV("SOFT", SOFT); EV("NM", NM_); EV("SGAIN", SG_); EV("LTHR", LTHR); EV("LSB", LSB); EV("HC", HC); EV("THR", THR); EV("NT", NT_); EV("WP", WP); EV("WMIN", WMIN); EV("WMAX", WMAX); EV("EASY", EASY); EV("KEEP", KEEP);
+  EV("DCOFF", DCOFF); EV("BITS", BITS); if (BITS == 3) { PS = PSMAX; LAGP = 6; } EV("C1", C1); EV("C2", C2); EV("PRE", PRE); EV("OKT", OKT); EV("SPT", SPT); EV("REP", REP); EV("RT", RT); if (file) RT = 0; EV("LATE", LATE); EV("LAGP", LAGP); if (file) LAGP = 1 << 30; EV("SOFT", SOFT); EV("NM", NM_); EV("SGAIN", SG_); EV("LTHR", LTHR); EV("LSB", LSB); EV("HC", HC); EV("THR", THR); EV("NT", NT_); EV("WP", WP); EV("WMIN", WMIN); EV("WMAX", WMAX); EV("EASY", EASY); EV("KEEP", KEEP);
   struct sigaction sa = {.sa_handler = on}; sigaction(SIGINT, &sa, 0); sigaction(SIGTERM, &sa, 0); sigaction(SIGUSR1, &sa, 0); sa.sa_handler = ongrab; sigaction(SIGUSR2, &sa, 0); double every = 2; EV("STAT", every); fd = open(src, O_RDONLY | (file ? 0 : O_RDWR)); if (fd < 0) { perror(src); return 1; } if (!nodrm && display()) return 2;
   SI = calloc(1, RS + 4096); SQ = calloc(1, RS + 4096); memset(rtag, 255, sizeof rtag); fftinit(); bitinit(); idctinit(); divinit(); slotmem(); taps(); sem_init(&sraw, 0, 0); sem_init(&stq, 0, 0); sem_init(&stfree, 0, 0); sem_init(&spic, 0, 0); sem_init(&spfree, 0, 0); sem_init(&sdisp, 0, 0);
   sem_init(&shelp, 0, 0); pthread_t ht; pthread_create(&ht, 0, helper, 0); pthread_t t[5]; void *(*fn[5])(void *) = {reader, resampler, sync_, painter, shower}; clockid_t ck[5]; double c0[5] = {0}; for (int i = 0; i < 5 - nodrm; i++) { pthread_create(t + i, 0, fn[i], 0); pthread_getcpuclockid(t[i], ck + i); }

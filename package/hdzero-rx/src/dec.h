@@ -24,20 +24,31 @@ static void unpack3(const uint8_t *p, int8_t *I, int8_t *Q, int n) {
     for (int k = 0; k < 4; k++) { const uint8x16_t r = vrev32q_u8(w[k]); const uint16x8_t h = vreinterpretq_u16_s8(vsubq_s8(vreinterpretq_s8_u8(vshlq_n_u8(vandq_u8(vshrq_n_u8(r, 3), m7), 1)), c7)), l = vreinterpretq_u16_s8(vsubq_s8(vreinterpretq_s8_u8(vshlq_n_u8(vandq_u8(r, m7), 1)), c7)); a.val[k] = vreinterpretq_u32_u16(vtrn1q_u16(h, l)); b.val[k] = vreinterpretq_u32_u16(vtrn2q_u16(h, l)); }
     vst4q_u32((uint32_t *)(I + i), a); vst4q_u32((uint32_t *)(Q + i), b); }
 }
+// 4+4 bit packets of chip/live4.c -> int8 planes (-15..15), n a multiple of 16
+static void unpack4(const uint8_t *p, int8_t *I, int8_t *Q, int n) {
+  const int8x16_t c15 = vdupq_n_s8(15); const uint8x16_t m = vdupq_n_u8(30);
+  for (int i = 0; i < n; i += 16, p += 16) { const uint8x16_t r = vrev32q_u8(vld1q_u8(p)); const uint16x8_t h = vreinterpretq_u16_s8(vsubq_s8(vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(r, 3), m)), c15)), l = vreinterpretq_u16_s8(vsubq_s8(vreinterpretq_s8_u8(vandq_u8(vshlq_n_u8(r, 1), m)), c15));
+    vst1q_s8(I + i, vreinterpretq_s8_u16(vtrn1q_u16(h, l))); vst1q_s8(Q + i, vreinterpretq_s8_u16(vtrn2q_u16(h, l))); }
+}
+static int BITS = 4;                  // of I and Q; same range either way, so 4 bit numbers are twice as big: mixer() evens that out
 // ---- 2: one symbol: resample to 27 MS/s, move the centre to 0
 static int8_t tr[NP + 1][NT] __attribute__((aligned(16))); static hf mr[1024] __attribute__((aligned(16))), mi[1024] __attribute__((aligned(16)));
 static double f0 = -2e6 / 45.28e6;    // signal centre, cycles per input sample
-static void mixer(void) { for (int n = 0; n < 1024; n++) { const double a = -2 * M_PI * f0 * n * RIN; mr[n] = cos(a) / 1024; mi[n] = sin(a) / 1024; } }
+static void mixer(void) { for (int n = 0; n < 1024; n++) { const double a = -2 * M_PI * f0 * n * RIN; mr[n] = cos(a) / (BITS == 4 ? 2048 : 1024); mi[n] = sin(a) / (BITS == 4 ? 2048 : 1024); } }
 static double FC = 11.8;
+// The receiver adds a constant to I and Q = a tone on its own frequency, right on one carrier of the signal. Average it over about 64 packets, take it off after the resampler
+static float dcI, dcQ; static int ndc, DCOFF = 1;
+#define TSUM 190
+static void dcmeas(const int8_t *I, const int8_t *Q, int n) { int32_t a = 0, b = 0; for (int i = 0; i < n; i += 16) { a += vaddlvq_s8(vld1q_s8(I + i)); b += vaddlvq_s8(vld1q_s8(Q + i)); } if (ndc < 64) ndc++; dcI += ((float)a / n - dcI) / ndc; dcQ += ((float)b / n - dcQ) / ndc; }
 static void taps(void) { for (int p = 0; p <= NP; p++) { double g[NT], s = 0; for (int k = 0; k < NT; k++) { const double x = k - (NT / 2 - 1) - (double)p / NP, fc = FC / 45.28, w = .5 + .5 * cos(M_PI * x / (NT / 2 + .3)); g[k] = (fabs(x) < 1e-9 ? 2 * fc : sin(2 * M_PI * fc * x) / (M_PI * x)) * w; s += g[k]; }
-    for (int k = 0; k < NT; k++) tr[p][k] = lrint(g[k] / s * 190); } }
+    for (int k = 0; k < NT; k++) tr[p][k] = lrint(g[k] / s * TSUM); } }
 static void resample_real(const int8_t *I, const int8_t *Q, double t, hf *re, hf *im) {
-  const int64_t dz = llrint(RIN * 4294967296.0); int64_t z = llrint(t * 4294967296.0) + (1ll << (31 - 7)) - ((int64_t)(NT / 2 - 1) << 32); const int32x4_t o = vdupq_n_s32(0);
+  const int64_t dz = llrint(RIN * 4294967296.0); int64_t z = llrint(t * 4294967296.0) + (1ll << (31 - 7)) - ((int64_t)(NT / 2 - 1) << 32); const int32x4_t o = vdupq_n_s32(0); const float16x8_t eI = vdupq_n_f16(DCOFF ? dcI * TSUM : 0), eQ = vdupq_n_f16(DCOFF ? dcQ * TSUM : 0);
   for (int n = 0; n < 1024; n += 8) { int32x4_t a[8], b[8];
 #define ONE(j) { const int64_t i = z >> 32; const int8x16_t c = vld1q_s8(tr[(uint32_t)z >> 25]); z += dz; a[j] = vdotq_s32(o, vld1q_s8(I + i), c); b[j] = vdotq_s32(o, vld1q_s8(Q + i), c); }
     ONE(0) ONE(1) ONE(2) ONE(3) ONE(4) ONE(5) ONE(6) ONE(7)
     const int32x4_t r0 = vpaddq_s32(vpaddq_s32(a[0], a[1]), vpaddq_s32(a[2], a[3])), r1 = vpaddq_s32(vpaddq_s32(a[4], a[5]), vpaddq_s32(a[6], a[7])), q0 = vpaddq_s32(vpaddq_s32(b[0], b[1]), vpaddq_s32(b[2], b[3])), q1 = vpaddq_s32(vpaddq_s32(b[4], b[5]), vpaddq_s32(b[6], b[7]));
-    const float16x8_t u = vcvtq_f16_s16(vcombine_s16(vqmovn_s32(r0), vqmovn_s32(r1))), v = vcvtq_f16_s16(vcombine_s16(vqmovn_s32(q0), vqmovn_s32(q1))), c = vld1q_f16(mr + n), s = vld1q_f16(mi + n);
+    const float16x8_t u = vsubq_f16(vcvtq_f16_s16(vcombine_s16(vqmovn_s32(r0), vqmovn_s32(r1))), eI), v = vsubq_f16(vcvtq_f16_s16(vcombine_s16(vqmovn_s32(q0), vqmovn_s32(q1))), eQ), c = vld1q_f16(mr + n), s = vld1q_f16(mi + n);
     vst1q_f16(re + n, vfmsq_f16(vmulq_f16(u, c), v, s)); vst1q_f16(im + n, vfmaq_f16(vmulq_f16(v, c), u, s)); }
 }
 // ---- 3: FFT 1024, radix 4, Stockham

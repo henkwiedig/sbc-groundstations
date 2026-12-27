@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Loads live3.bin into the AIC8800D80 through the driver's debugfs register access and runs it until the
+# Loads live4.bin (or live3.bin) into the AIC8800D80 through the driver's debugfs register access and runs it until the
 # viewer closes /dev/aiciq. Checks the firmware first: all addresses belong to one firmware build.
 import glob, os, re, struct, sys, time
 CODE, RES, PAR, MAGIC = 0x171000, 0x174000, 0x174800, 0x174ff0
@@ -32,4 +32,4 @@ if len(sys.argv) > 2 and not os.path.exists('/proc/%s/exe' % sys.argv[2]):  # no
 print('running', flush=True)
 os.write(f, b'0 %x 0\0' % MAGIC)    # returns when the stream has ended
 time.sleep(0.3); r = [rd(RES + 4 * i) for i in range(11)]; wr(TBL, ORIG); wr(RXF, old)
-print('stopped: %d packets sent, %d dropped (201 belong to the stop), %d late' % (r[2], r[3], r[4]))
+print('stopped: %d packets sent, %d dropped (401 belong to the stop), %d late' % (r[2], r[3], r[4]))
