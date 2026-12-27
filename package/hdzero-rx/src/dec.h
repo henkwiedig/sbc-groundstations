@@ -77,14 +77,14 @@ static void equalize(const Sym *x, const hf *cr, const hf *ci, const hf *fr, con
 static hf Gw[896];                     // certainty weight per carrier
 static uint8_t Gt[896];                // the inner/outer decision line in the same scale
 // one pass: bits, descrambling and the certainty of all four bits of a slot, in 8 bits: q = |x| * weight
-static int bitsc(const Sym *e, int o, uint8_t *hp, uint8_t *lp, uint8_t *ci, uint8_t *cq, uint8_t *li, uint8_t *lq, int *special) { int n = 0; uint32_t sp = 0; const uint8x16_t one = vdupq_n_u8(1), two = vdupq_n_u8(2);
+static int bitsc(const Sym *e, int o, uint8_t *hp, uint8_t *lp, uint8_t *ci, uint8_t *cq, uint8_t *li, uint8_t *lq) { int n = 0; const uint8x16_t one = vdupq_n_u8(1), two = vdupq_n_u8(2);
   for (int c = 0; c < 56; c++) { const int k = 16 * (55 - c); const float16x8_t a = vld1q_f16(e->r + k), b = vld1q_f16(e->r + k + 8), p = vld1q_f16(e->i + k), q = vld1q_f16(e->i + k + 8), g = vld1q_f16(Gw + k), h = vld1q_f16(Gw + k + 8); const uint8x16_t m = vld1q_u8(cmpr[o][c]), t = vld1q_u8(Gt + k);
 #define Q8(x, y) vcombine_u8(vqmovn_u16(vcvtq_u16_f16(vabsq_f16(vmulq_f16(x, g)))), vqmovn_u16(vcvtq_u16_f16(vabsq_f16(vmulq_f16(y, h)))))
 #define SGN(x, y) vuzp2q_u8(vreinterpretq_u8_f16(x), vreinterpretq_u8_f16(y))
     const uint8x16_t u = Q8(a, b), v = Q8(p, q); uint8x16_t hh = vshrq_n_u8(vmvnq_u8(SGN(a, b)), 7); hh = vsliq_n_u8(vshrq_n_u8(vmvnq_u8(SGN(p, q)), 7), hh, 1);
-    uint8x16_t ll = vorrq_u8(vandq_u8(vcgtq_u8(u, t), two), vandq_u8(vcgtq_u8(v, t), one)); hh = vqtbl1q_u8(hh, m); ll = vqtbl1q_u8(ll, m); sp += vaddvq_u8(vandq_u8(vceqq_u8(ll, two), one));
+    uint8x16_t ll = vorrq_u8(vandq_u8(vcgtq_u8(u, t), two), vandq_u8(vcgtq_u8(v, t), one)); hh = vqtbl1q_u8(hh, m); ll = vqtbl1q_u8(ll, m);
     vst1q_u8(hp + n, veorq_u8(hh, vld1q_u8(HPS + n))); vst1q_u8(lp + n, veorq_u8(ll, vld1q_u8(LPS + n))); vst1q_u8(ci + n, vqtbl1q_u8(u, m)); vst1q_u8(cq + n, vqtbl1q_u8(v, m)); vst1q_u8(li + n, vqtbl1q_u8(vabdq_u8(u, t), m)); vst1q_u8(lq + n, vqtbl1q_u8(vabdq_u8(v, t), m)); n += cmpn[o][c]; }
-  *special = sp > .55f * n; return n; }
+  return n; }
 // ---- 5: blocks: bits -> coefficients -> pixels
 static inline uint64_t p24(const uint8_t *s) { // 24 slots of 2 bits -> 48 bits, first slot highest
   uint8x16_t v = vld1q_u8(s); uint8x8_t w = vld1_u8(s + 16); uint16x8_t a = vreinterpretq_u16_u8(v); a = vorrq_u16(vshlq_n_u16(a, 2), vshrq_n_u16(a, 8)); uint8x8_t b = vmovn_u16(a); uint16x4_t c = vreinterpret_u16_u8(w); c = vorr_u16(vshl_n_u16(c, 2), vshr_n_u16(c, 8)); uint8x8_t d = vmovn_u16(vcombine_u16(c, c));

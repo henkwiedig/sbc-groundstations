@@ -20,6 +20,10 @@ Log: /tmp/hdzero-rx.log.
 4. `src/hzview.c` + `src/dec.h`: core 1 resamples to 27 MS/s, core 2 does FFT, sync, channel and bits, core 3 (helped by
    core 0) the picture, which goes to three buffers on a DRM plane. Load about 17/85/85/86 % + 48 % for the helper.
 
+Weak signal: each frame has three special symbols (copies of the training symbol) that carry no picture. They are found by
+comparing 224 carriers with the known pattern; missing one shifts the rest of the frame. A basement walk showed that this
+and too strict thresholds, not the range, caused most of the dropouts.
+
 The video has no error correction, so doubtful bits are repaired: a block with a doubtful sign bit is also decoded with
 that bit turned, and the version that fits its neighbours or the last picture wins; doubtful detail bits count only with
 their probability. On a recording: wrong luma blocks 4.8 -> 3.0 %, clearly visible ones 1.6 -> 0.6 %. Live, 30 to 47 % of
@@ -29,6 +33,9 @@ Other open HDZero decoders: [fpvDROID](https://github.com/Auburn/fpvDROID) and t
 [kepyur](https://github.com/gilankpam/kepyur), both for an RTL8812BU as SDR.
 
 Rebuild the chip code with `chip/build.sh` (arm-none-eabi-gcc).
+
+Log: one line every 2 s (`STAT=seconds`); `search` is the signal strength of the last search (about .1 = only noise).
+`kill -USR2` writes the last 0.14 s of the signal to /tmp/hzraw.bin, which `hzview file` plays.
 
 Viewer settings (environment): `hzview file` plays a recording of the packets, `NODRM=1` without screen, `FAST=1` not in
 real time, `DUMP=file` writes the pictures, `REP=0 SOFT=0` without repair, `LATE` `LAGP` when to skip it, `F0` signal
@@ -44,7 +51,7 @@ centre in Hz, `A43=1` 4:3 picture.
 
 ## Open
 
-- Range, weak signals, other channels and the delay from camera to screen are not measured.
+- Other channels and the delay from camera to screen are not measured. Range: two basement walks only, no distances.
 - Up to about 30 packets are lost, most of them at the start of the stream. The chip reaches about 71 C.
 - Before the priority fix one session was stuck at 53-58 fps with constant restarts; not seen since, cause not found.
 - 720p60 only. No OSD, no menu entry, no recording.

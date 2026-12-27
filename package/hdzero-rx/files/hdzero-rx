@@ -50,6 +50,7 @@ reload_chip >/dev/null || exit 1
 kill $(pidof wpa_supplicant) 2>/dev/null; sleep 0.5
 ip link set wlan0 down; iw dev wlan0 set type monitor; ip link set wlan0 up
 iw dev wlan0 set channel "$CH" HT20 || { echo "cannot set channel $CH"; exit 1; }
+grep -q ' /sys/kernel/debug debugfs' /proc/mounts || mount -t debugfs none /sys/kernel/debug   # start.py needs it
 [ -e /dev/aiciq ] || { echo "no /dev/aiciq: the driver is not patched"; exit 1; }
 set_ $CPU/cpufreq/policy0/scaling_governor performance
 set_ /sys/class/devfreq/dmc/governor performance
