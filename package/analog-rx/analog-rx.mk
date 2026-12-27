@@ -2,7 +2,7 @@
 # analog-rx: analog FPV video on the internal AIC8800D80 (experimental)
 ################################################################################
 
-ANALOG_RX_VERSION = 0.1
+ANALOG_RX_VERSION = 0.2
 ANALOG_RX_SITE = $(ANALOG_RX_PKGDIR)/src
 ANALOG_RX_SITE_METHOD = local
 ANALOG_RX_DEPENDENCIES = libdrm host-pkgconf

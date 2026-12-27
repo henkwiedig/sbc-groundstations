@@ -2,7 +2,7 @@
 # Loads live.bin into the AIC8800D80 through the driver's debugfs register access and runs it until the
 # viewer closes /dev/aiciq. Checks the firmware first: all addresses belong to one firmware build.
 import glob, os, re, struct, sys, time
-CODE, RES, PAR, MAGIC = 0x171000, 0x171800, 0x171c00, 0x171ff0
+CODE, RES, PAR, MAGIC = 0x171000, 0x170d00, 0x170c00, 0x170ff0
 TBL, ORIG = 0x152984, 0x152519      # handler pointer of the "read memory" debug command = our hook
 RXF = 0x40320060                    # receive filter; 0 = no WiFi frames. They land in the capture buffer and kill the firmware
 f = os.open(glob.glob('/sys/kernel/debug/ieee80211/*/rwnx/regdbg')[0], os.O_WRONLY)
@@ -29,5 +29,5 @@ if any(rd(CODE + 4 * i) != w for i, w in enumerate(W)): raise SystemExit('chip c
 old = rd(RXF); wr(RXF, 0); wr(PAR, 0xffffffff); wr(TBL, CODE | 1)
 print('running', flush=True)
 os.write(f, b'0 %x 0\0' % MAGIC)    # returns when the stream has ended
-time.sleep(0.3); r = [rd(RES + 4 * i) for i in range(21)]; wr(TBL, ORIG); wr(RXF, old)
-print('stopped: %d captures, %d packets, %d dropped (1000 belong to the stop), %d late' % (r[1], r[3], r[4], r[5]))
+time.sleep(0.3); r = [rd(RES + 4 * i) for i in range(11)]; wr(TBL, ORIG); wr(RXF, old)
+print('stopped: %d packets sent, %d dropped (201 belong to the stop), %d late' % (r[2], r[3], r[4]))
