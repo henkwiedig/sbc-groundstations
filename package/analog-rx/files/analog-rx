@@ -6,9 +6,9 @@ VIEW=$(command -v aicview || echo "$DIR/aicview")
 CH=${1:-132}; SEC=${2:-0}; LOG=/tmp/analog-rx.log
 HOST=fe2c0000.mmc; DRV=/sys/bus/platform/drivers/dwmmc_rockchip
 GOV=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
-# one at a time, from the first chip restart to the last one: a second start would reset the chip under the first
+# one receiver (this or hdzero-rx) at a time, from the first chip restart to the last one: a second start would reset the chip under the first
 PIDF=/tmp/analog-rx.pid; P=$(cat $PIDF 2>/dev/null)
-if pidof aicview >/dev/null || { [ -n "$P" ] && grep -q analog-rx "/proc/$P/cmdline" 2>/dev/null; }; then echo "analog-rx is already running"; exit 1; fi
+if pidof aicview hzview >/dev/null || { [ -n "$P" ] && grep -q -e analog-rx -e hdzero-rx "/proc/$P/cmdline" 2>/dev/null; }; then echo "a receiver is already running"; exit 1; fi
 echo $$ > $PIDF
 # for tests with an unpatched image: a patched module next to this script is mounted over the installed one
 KO=/lib/modules/$(uname -r)/extra/aic8800_fdrv/aic8800_fdrv.ko
@@ -23,10 +23,14 @@ reload_chip() { # power cycles the chip, gives it fresh firmware
 }
 cleanup() {
 	trap - EXIT INT TERM
-	[ -n "$V" ] && kill -INT "$V" 2>/dev/null; wait
+	[ -n "$V" ] && kill -INT "$V" 2>/dev/null && wait "$V"
+	# the stream must end before the chip restarts; a stop that came before the stream started is lost, so say it again
+	i=0; while [ -n "$S" ] && grep -q start.py "/proc/$S/cmdline" 2>/dev/null && [ $i -lt 30 ]; do
+		sleep 0.5; i=$((i + 1)); [ $i -gt 3 ] && { echo stop > /dev/aiciq; } 2>/dev/null; done
 	[ -n "$OLDGOV" ] && echo "$OLDGOV" > $GOV
 	reload_chip >/dev/null 2>&1; ifdown -f wlan0 >/dev/null 2>&1; ifup wlan0 >/dev/null 2>&1 &
-	[ -n "$PP" ] && /etc/init.d/S99pixelpilot start
+	# wait for it: the next receiver must see it running, or it would not start it again
+	if [ -n "$PP" ]; then /etc/init.d/S99pixelpilot start; for i in 1 2 3 4 5 6; do pidof pixelpilot >/dev/null && break; sleep 0.5; done; fi
 	rm -f $PIDF; exit "$1"
 }
 trap 'cleanup $?' EXIT; trap 'cleanup 0' INT TERM
@@ -40,5 +44,5 @@ iw dev wlan0 set channel "$CH" HT20 || { echo "cannot set channel $CH"; exit 1; 
 [ -e $GOV ] && { OLDGOV=$(cat $GOV); echo performance > $GOV; }   # clock changes make the decoder fall behind
 "$VIEW" /dev/aiciq "$SEC" 2> $LOG & V=$!
 sleep 0.5; kill -0 $V 2>/dev/null || { cat $LOG; exit 1; }
-python3 "$DIR/start.py" "$DIR/live.bin" & wait $!
+python3 "$DIR/start.py" "$DIR/live.bin" $V & S=$!; wait $S || exit 1
 wait $V; V=

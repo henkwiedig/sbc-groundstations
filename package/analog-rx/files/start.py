@@ -27,6 +27,8 @@ if rd(0x12001c) != 0x06090101 or rd(TBL - 4) != 0x400 or rd(TBL) != ORIG: raise 
 for i, w in enumerate(W): wr(CODE + 4 * i, w)
 if any(rd(CODE + 4 * i) != w for i, w in enumerate(W)): raise SystemExit('chip code did not verify')
 old = rd(RXF); wr(RXF, 0); wr(PAR, 0xffffffff); wr(TBL, CODE | 1)
+if len(sys.argv) > 2 and not os.path.exists('/proc/%s/exe' % sys.argv[2]):  # nobody would end the stream
+    wr(TBL, ORIG); wr(RXF, old); raise SystemExit('the viewer has already ended')
 print('running', flush=True)
 os.write(f, b'0 %x 0\0' % MAGIC)    # returns when the stream has ended
 time.sleep(0.3); r = [rd(RES + 4 * i) for i in range(11)]; wr(TBL, ORIG); wr(RXF, old)
